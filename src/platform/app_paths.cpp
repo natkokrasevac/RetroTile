@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <string>
 #include <string_view>
 
@@ -64,6 +65,12 @@ void resolve()
     }
     if (g_title.empty())
         return;
+    const std::string sandbox_root = find_sandbox_app_root("/mnt/sandbox", g_title);
+    if (!sandbox_root.empty())
+    {
+        g_root = sandbox_root;
+        return;
+    }
     const std::string candidates[] = {
         "/mnt/sandbox/" + g_title + "_000/app0",
         "/data/homebrew/" + g_title,
@@ -117,6 +124,33 @@ std::string download_root_for(const std::string &app_root)
         app_root.compare(app_root.size() - suffix.size(), suffix.size(), suffix) != 0)
         return "/download0";
     return app_root.substr(0, app_root.size() - suffix.size()) + "/download0";
+}
+
+std::string find_sandbox_app_root(const std::string &sandbox_dir, const std::string &title_id)
+{
+    if (sandbox_dir.empty() || title_id.empty())
+        return {};
+    DIR *dir = opendir(sandbox_dir.c_str());
+    if (dir == nullptr)
+        return {};
+    const std::string prefix = title_id + "_";
+    std::string best_name;
+    while (const dirent *entry = readdir(dir))
+    {
+        const std::string_view name(entry->d_name);
+        if (name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        const std::string candidate = sandbox_dir + "/" + std::string(name) + "/app0";
+        if (!readable(candidate + "/sce_sys/param.json"))
+            continue;
+        if (best_name.empty() || name.size() > best_name.size() ||
+            (name.size() == best_name.size() && name > best_name))
+            best_name = std::string(name);
+    }
+    closedir(dir);
+    if (best_name.empty())
+        return {};
+    return sandbox_dir + "/" + best_name + "/app0";
 }
 
 } // namespace paths
