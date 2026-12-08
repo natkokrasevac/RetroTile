@@ -24,6 +24,11 @@ struct Settings
     bool reduced_motion = false;
     // Ask the forwarder site to convert non-AT9 audio (uploads the file).
     bool convert_audio_online = true;
+    // Bind-mount the target emulator via nullfs and LoadExec it directly under
+    // the tile's own Title ID (native PS5 play time).
+    bool direct_launch = true;
+    // Stamp a PS1/PS2/Switch/X360/GC corner badge onto new tile icons.
+    bool icon_badge = true;
 
     static Settings load(const std::string &path);
     // Empty on success, else why the file could not be written.

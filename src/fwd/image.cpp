@@ -17,8 +17,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
+#include <utility>
 
 // The build compiles third_party with -w, but this translation unit is built
 // with -Wall -Wextra, so silence stb's warnings around the implementation
@@ -564,6 +567,460 @@ bool decode_bc7_dds(const unsigned char *dds, std::size_t size, int &w, int &h,
         }
     }
     return true;
+}
+
+namespace
+{
+
+struct BadgeStyle
+{
+    const char *label;
+    const char *file;
+    unsigned char r, g, b;
+};
+
+BadgeStyle badge_for_target(const std::string &target)
+{
+    if (target == "PPSA99248" || target == "PPSA98510")
+        return {"PS1", "ps1.png", 28, 32, 42};
+    if (target == "PPSA99203")
+        return {"PS2", "ps2.png", 0, 55, 145};
+    if (target == "PPSA99008" || target == "PPSA99016")
+        return {"SWITCH", "switch.png", 220, 16, 26};
+    if (target == "PPSA50011")
+        return {"X360", "x360.png", 16, 124, 16};
+    if (target == "PPSA99764")
+        return {"GC", "gc.png", 91, 75, 154};
+    return {nullptr, nullptr, 0, 0, 0};
+}
+
+bool read_file_bytes(const std::string &path, std::vector<unsigned char> &out)
+{
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
+        return false;
+    out.clear();
+    unsigned char buf[4096];
+    std::size_t got = 0;
+    while ((got = std::fread(buf, 1, sizeof(buf), file)) > 0)
+        out.insert(out.end(), buf, buf + got);
+    const bool ok = std::ferror(file) == 0 && !out.empty();
+    std::fclose(file);
+    return ok;
+}
+
+float sd_round_box(float px, float py, float cx, float cy, float hx, float hy, float r)
+{
+    const float qx = std::fabs(px - cx) - hx + r;
+    const float qy = std::fabs(py - cy) - hy + r;
+    const float ox = std::max(qx, 0.0f);
+    const float oy = std::max(qy, 0.0f);
+    return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - r;
+}
+
+float sd_segment(float px, float py, float ax, float ay, float bx, float by)
+{
+    const float pax = px - ax;
+    const float pay = py - ay;
+    const float bax = bx - ax;
+    const float bay = by - ay;
+    const float denom = bax * bax + bay * bay;
+    float h = denom > 1e-6f ? (pax * bax + pay * bay) / denom : 0.0f;
+    h = std::clamp(h, 0.0f, 1.0f);
+    const float dx = pax - bax * h;
+    const float dy = pay - bay * h;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+struct Seg
+{
+    float x0, y0, x1, y1;
+};
+
+float glyph_width_ratio(char c)
+{
+    if (c == 'I')
+        return 0.45f;
+    if (c == 'W')
+        return 1.15f;
+    return 0.82f;
+}
+
+float sd_glyph(char c, float px, float py, float gx, float gy, float gw, float gh)
+{
+    auto seg = [&](float x0, float y0, float x1, float y1)
+    { return sd_segment(px, py, gx + x0 * gw, gy + y0 * gh, gx + x1 * gw, gy + y1 * gh); };
+    float d = 1e6f;
+    auto poly = [&](std::initializer_list<std::pair<float, float>> pts)
+    {
+        auto it = pts.begin();
+        if (it == pts.end())
+            return;
+        auto prev = *it++;
+        for (; it != pts.end(); ++it)
+        {
+            d = std::min(d, seg(prev.first, prev.second, it->first, it->second));
+            prev = *it;
+        }
+    };
+    switch (c)
+    {
+    case 'P':
+        d = std::min(d, seg(0.16f, 0.02f, 0.16f, 0.98f));
+        poly({{0.16f, 0.02f},
+              {0.62f, 0.02f},
+              {0.82f, 0.12f},
+              {0.86f, 0.27f},
+              {0.82f, 0.42f},
+              {0.62f, 0.52f},
+              {0.16f, 0.52f}});
+        break;
+    case 'S':
+        poly({{0.84f, 0.15f},
+              {0.66f, 0.02f},
+              {0.34f, 0.02f},
+              {0.16f, 0.16f},
+              {0.16f, 0.33f},
+              {0.34f, 0.46f},
+              {0.68f, 0.54f},
+              {0.86f, 0.68f},
+              {0.86f, 0.85f},
+              {0.66f, 0.98f},
+              {0.34f, 0.98f},
+              {0.14f, 0.85f}});
+        break;
+    case '1':
+        poly({{0.24f, 0.22f}, {0.54f, 0.02f}, {0.54f, 0.98f}});
+        d = std::min(d, seg(0.22f, 0.98f, 0.84f, 0.98f));
+        break;
+    case '2':
+        poly({{0.16f, 0.22f},
+              {0.34f, 0.02f},
+              {0.66f, 0.02f},
+              {0.84f, 0.18f},
+              {0.84f, 0.36f},
+              {0.16f, 0.98f},
+              {0.86f, 0.98f}});
+        break;
+    case '3':
+        poly({{0.18f, 0.15f},
+              {0.38f, 0.02f},
+              {0.68f, 0.02f},
+              {0.84f, 0.17f},
+              {0.84f, 0.35f},
+              {0.66f, 0.48f},
+              {0.44f, 0.48f}});
+        poly({{0.66f, 0.48f},
+              {0.86f, 0.63f},
+              {0.86f, 0.83f},
+              {0.66f, 0.98f},
+              {0.36f, 0.98f},
+              {0.16f, 0.84f}});
+        break;
+    case '6':
+        poly({{0.78f, 0.10f},
+              {0.58f, 0.02f},
+              {0.34f, 0.06f},
+              {0.16f, 0.30f},
+              {0.16f, 0.74f},
+              {0.34f, 0.98f},
+              {0.66f, 0.98f},
+              {0.84f, 0.80f},
+              {0.84f, 0.58f},
+              {0.66f, 0.44f},
+              {0.34f, 0.44f},
+              {0.16f, 0.60f}});
+        break;
+    case '0':
+        poly({{0.50f, 0.02f},
+              {0.76f, 0.12f},
+              {0.86f, 0.36f},
+              {0.86f, 0.64f},
+              {0.76f, 0.88f},
+              {0.50f, 0.98f},
+              {0.24f, 0.88f},
+              {0.14f, 0.64f},
+              {0.14f, 0.36f},
+              {0.24f, 0.12f},
+              {0.50f, 0.02f}});
+        break;
+    case 'W':
+        poly({{0.06f, 0.02f}, {0.26f, 0.98f}, {0.50f, 0.30f}, {0.74f, 0.98f}, {0.94f, 0.02f}});
+        break;
+    case 'I':
+        d = std::min(d, seg(0.50f, 0.02f, 0.50f, 0.98f));
+        break;
+    case 'T':
+        d = std::min(d, seg(0.08f, 0.02f, 0.92f, 0.02f));
+        d = std::min(d, seg(0.50f, 0.02f, 0.50f, 0.98f));
+        break;
+    case 'C':
+        poly({{0.84f, 0.18f},
+              {0.66f, 0.02f},
+              {0.36f, 0.02f},
+              {0.16f, 0.22f},
+              {0.16f, 0.78f},
+              {0.36f, 0.98f},
+              {0.66f, 0.98f},
+              {0.84f, 0.82f}});
+        break;
+    case 'H':
+        d = std::min(d, seg(0.16f, 0.02f, 0.16f, 0.98f));
+        d = std::min(d, seg(0.84f, 0.02f, 0.84f, 0.98f));
+        d = std::min(d, seg(0.16f, 0.49f, 0.84f, 0.49f));
+        break;
+    case 'X':
+        d = std::min(d, seg(0.16f, 0.02f, 0.84f, 0.98f));
+        d = std::min(d, seg(0.84f, 0.02f, 0.16f, 0.98f));
+        break;
+    case 'G':
+        poly({{0.84f, 0.18f},
+              {0.66f, 0.02f},
+              {0.36f, 0.02f},
+              {0.16f, 0.22f},
+              {0.16f, 0.78f},
+              {0.36f, 0.98f},
+              {0.66f, 0.98f},
+              {0.84f, 0.82f},
+              {0.84f, 0.52f},
+              {0.52f, 0.52f}});
+        break;
+    default:
+        break;
+    }
+    return d;
+}
+
+void blend_over(unsigned char *dst, float r, float g, float b, float a)
+{
+    if (a <= 0.001f)
+        return;
+    const float inv = 1.0f - a;
+    dst[0] = static_cast<unsigned char>(std::clamp(r * a + dst[0] * inv, 0.0f, 255.0f));
+    dst[1] = static_cast<unsigned char>(std::clamp(g * a + dst[1] * inv, 0.0f, 255.0f));
+    dst[2] = static_cast<unsigned char>(std::clamp(b * a + dst[2] * inv, 0.0f, 255.0f));
+    dst[3] = 255;
+}
+
+} // namespace
+
+std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned char> &png,
+                                                    const std::string &target_title_id,
+                                                    const std::string &badges_dir)
+{
+    const BadgeStyle style = badge_for_target(target_title_id);
+    if (style.label == nullptr || png.empty())
+        return png;
+
+    int w = 0;
+    int h = 0;
+    std::vector<unsigned char> rgba;
+    if (!decode_image(png.data(), png.size(), w, h, rgba) || w < 64 || h < 64)
+        return png;
+
+    const float scale = static_cast<float>(w) / 512.0f;
+
+    // Prefer the bundled official platform logo PNG inside a crisp white pill
+    // (matching Sony's native PS5 home-screen badge aesthetic).
+    if (!badges_dir.empty() && style.file != nullptr)
+    {
+        std::vector<unsigned char> logo_bytes;
+        int lw = 0;
+        int lh = 0;
+        std::vector<unsigned char> logo_rgba;
+        if (read_file_bytes(badges_dir + "/" + style.file, logo_bytes) &&
+            decode_image(logo_bytes.data(), logo_bytes.size(), lw, lh, logo_rgba) && lw > 0 &&
+            lh > 0)
+        {
+            // Trim transparent borders around the logo so padding is uniform.
+            int min_x = lw;
+            int min_y = lh;
+            int max_x = -1;
+            int max_y = -1;
+            for (int y = 0; y < lh; ++y)
+            {
+                for (int x = 0; x < lw; ++x)
+                {
+                    if (logo_rgba[(static_cast<std::size_t>(y) * lw + x) * 4 + 3] > 16)
+                    {
+                        min_x = std::min(min_x, x);
+                        min_y = std::min(min_y, y);
+                        max_x = std::max(max_x, x);
+                        max_y = std::max(max_y, y);
+                    }
+                }
+            }
+            if (max_x >= min_x && max_y >= min_y)
+            {
+                const int cw = max_x - min_x + 1;
+                const int ch = max_y - min_y + 1;
+                std::vector<unsigned char> cropped(static_cast<std::size_t>(cw) * ch * 4);
+                for (int y = 0; y < ch; ++y)
+                {
+                    std::memcpy(&cropped[static_cast<std::size_t>(y) * cw * 4],
+                                &logo_rgba[(static_cast<std::size_t>(min_y + y) * lw + min_x) * 4],
+                                static_cast<std::size_t>(cw) * 4);
+                }
+                const float max_logo_w = 196.0f * scale;
+                const float max_logo_h = 34.0f * scale;
+                const float fit = std::min(max_logo_w / static_cast<float>(cw),
+                                           max_logo_h / static_cast<float>(ch));
+                const int rw = std::max(1, static_cast<int>(std::lround(cw * fit)));
+                const int rh = std::max(1, static_cast<int>(std::lround(ch * fit)));
+                std::vector<unsigned char> resized(static_cast<std::size_t>(rw) * rh * 4);
+                stbir_resize_uint8_linear(cropped.data(), cw, ch, cw * 4, resized.data(), rw, rh,
+                                          rw * 4, STBIR_RGBA);
+
+                const float pad_x = 18.0f * scale;
+                const float pad_y = 11.0f * scale;
+                const float pill_w = static_cast<float>(rw) + pad_x * 2.0f;
+                const float pill_h = static_cast<float>(rh) + pad_y * 2.0f;
+                const float margin = 20.0f * scale;
+                const float radius = 12.0f * scale;
+
+                const float cx = static_cast<float>(w) - margin - pill_w * 0.5f;
+                const float cy = static_cast<float>(h) - margin - pill_h * 0.5f;
+                const float hx = pill_w * 0.5f;
+                const float hy = pill_h * 0.5f;
+
+                const int x0 = std::max(0, static_cast<int>(cx - hx - 14.0f * scale));
+                const int y0 = std::max(0, static_cast<int>(cy - hy - 10.0f * scale));
+                const int x1 = std::min(w - 1, static_cast<int>(cx + hx + 14.0f * scale));
+                const int y1 = std::min(h - 1, static_cast<int>(cy + hy + 18.0f * scale));
+
+                for (int y = y0; y <= y1; ++y)
+                {
+                    for (int x = x0; x <= x1; ++x)
+                    {
+                        const float px = static_cast<float>(x) + 0.5f;
+                        const float py = static_cast<float>(y) + 0.5f;
+                        unsigned char *dst = &rgba[(static_cast<std::size_t>(y) * w + x) * 4];
+
+                        const float d_sh =
+                            sd_round_box(px, py, cx, cy + 4.0f * scale, hx, hy, radius);
+                        if (d_sh < 10.0f * scale)
+                        {
+                            const float sh_a =
+                                std::clamp(1.0f - (d_sh + 1.0f) / (11.0f * scale), 0.0f, 1.0f);
+                            blend_over(dst, 0.0f, 0.0f, 0.0f, sh_a * sh_a * 0.55f);
+                        }
+
+                        const float d_box = sd_round_box(px, py, cx, cy, hx, hy, radius);
+                        if (d_box < 1.2f)
+                        {
+                            const float fill_a = std::clamp(0.5f - d_box, 0.0f, 1.0f) * 0.96f;
+                            blend_over(dst, 255.0f, 255.0f, 255.0f, fill_a);
+                        }
+                    }
+                }
+
+                const int lx0 = static_cast<int>(std::lround(cx - static_cast<float>(rw) * 0.5f));
+                const int ly0 = static_cast<int>(std::lround(cy - static_cast<float>(rh) * 0.5f));
+                for (int y = 0; y < rh; ++y)
+                {
+                    const int dy = ly0 + y;
+                    if (dy < 0 || dy >= h)
+                        continue;
+                    for (int x = 0; x < rw; ++x)
+                    {
+                        const int dx = lx0 + x;
+                        if (dx < 0 || dx >= w)
+                            continue;
+                        const unsigned char *src =
+                            &resized[(static_cast<std::size_t>(y) * rw + x) * 4];
+                        const float a = static_cast<float>(src[3]) / 255.0f;
+                        unsigned char *dst = &rgba[(static_cast<std::size_t>(dy) * w + dx) * 4];
+                        blend_over(dst, static_cast<float>(src[0]), static_cast<float>(src[1]),
+                                   static_cast<float>(src[2]), a);
+                    }
+                }
+                return make_icon_png_rgba(rgba.data(), w, h);
+            }
+        }
+    }
+
+    const float glyph_h = 28.0f * scale;
+    const float glyph_gap = 6.0f * scale;
+    const float stroke_r = 2.6f * scale;
+    const std::size_t len = std::strlen(style.label);
+
+    float text_w = 0.0f;
+    for (std::size_t i = 0; i < len; ++i)
+    {
+        text_w += glyph_h * glyph_width_ratio(style.label[i]);
+        if (i + 1 < len)
+            text_w += glyph_gap;
+    }
+
+    const float pad_x = 20.0f * scale;
+    const float pill_h = 56.0f * scale;
+    const float pill_w = text_w + pad_x * 2.0f;
+    const float margin = 22.0f * scale;
+    const float radius = 14.0f * scale;
+
+    const float cx = static_cast<float>(w) - margin - pill_w * 0.5f;
+    const float cy = static_cast<float>(h) - margin - pill_h * 0.5f;
+    const float hx = pill_w * 0.5f;
+    const float hy = pill_h * 0.5f;
+
+    const int x0 = std::max(0, static_cast<int>(cx - hx - 14.0f * scale));
+    const int y0 = std::max(0, static_cast<int>(cy - hy - 10.0f * scale));
+    const int x1 = std::min(w - 1, static_cast<int>(cx + hx + 14.0f * scale));
+    const int y1 = std::min(h - 1, static_cast<int>(cy + hy + 18.0f * scale));
+
+    const float text_x0 = cx - text_w * 0.5f;
+    const float text_y0 = cy - glyph_h * 0.5f;
+
+    for (int y = y0; y <= y1; ++y)
+    {
+        for (int x = x0; x <= x1; ++x)
+        {
+            const float px = static_cast<float>(x) + 0.5f;
+            const float py = static_cast<float>(y) + 0.5f;
+            unsigned char *dst = &rgba[(static_cast<std::size_t>(y) * w + x) * 4];
+
+            // Soft drop shadow
+            const float d_sh = sd_round_box(px, py, cx, cy + 4.0f * scale, hx, hy, radius);
+            if (d_sh < 10.0f * scale)
+            {
+                const float sh_a =
+                    std::clamp(1.0f - (d_sh + 1.0f) / (11.0f * scale), 0.0f, 1.0f);
+                blend_over(dst, 0.0f, 0.0f, 0.0f, sh_a * sh_a * 0.55f);
+            }
+
+            // Pill fill + crisp border highlight
+            const float d_box = sd_round_box(px, py, cx, cy, hx, hy, radius);
+            if (d_box < 1.2f)
+            {
+                const float fill_a = std::clamp(0.5f - d_box, 0.0f, 1.0f) * 0.94f;
+                blend_over(dst, static_cast<float>(style.r), static_cast<float>(style.g),
+                           static_cast<float>(style.b), fill_a);
+                const float border_a =
+                    std::clamp(1.0f - std::fabs(d_box + 1.0f * scale) / (1.3f * scale), 0.0f,
+                               1.0f) *
+                    0.32f;
+                blend_over(dst, 255.0f, 255.0f, 255.0f, border_a);
+            }
+
+            // Crisp vector glyphs
+            if (d_box < 0.0f)
+            {
+                float gx = text_x0;
+                float min_d = 1e6f;
+                for (std::size_t i = 0; i < len; ++i)
+                {
+                    const float gw = glyph_h * glyph_width_ratio(style.label[i]);
+                    min_d = std::min(min_d, sd_glyph(style.label[i], px, py, gx, text_y0, gw,
+                                                     glyph_h));
+                    gx += gw + glyph_gap;
+                }
+                const float text_a = std::clamp(0.6f - (min_d - stroke_r), 0.0f, 1.0f);
+                blend_over(dst, 255.0f, 255.0f, 255.0f, text_a);
+            }
+        }
+    }
+
+    return make_icon_png_rgba(rgba.data(), w, h);
 }
 
 } // namespace fwd

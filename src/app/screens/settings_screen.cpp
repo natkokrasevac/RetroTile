@@ -29,6 +29,8 @@ namespace
 enum Row
 {
     RowRoot = 1,
+    RowDirectLaunch,
+    RowIconBadge,
     RowSwap,
     RowSounds,
     RowMotion,
@@ -62,6 +64,9 @@ class SettingsScreen final : public Screen
         form_.clear();
         form_.add_header("Storage");
         form_.add_action(RowRoot, "Forwarders folder").text = context.settings.forwarders_root;
+        form_.add_toggle(RowDirectLaunch, "Direct launch (native play time)",
+                         context.settings.direct_launch);
+        form_.add_toggle(RowIconBadge, "Platform badge on icon", context.settings.icon_badge);
         form_.add_header("Input & sound");
         form_.add_toggle(RowSwap, "Circle confirms (swap X/O)", context.settings.swap_confirm);
         form_.add_toggle(RowSounds, "Interface sounds", context.settings.sounds);
@@ -103,6 +108,12 @@ class SettingsScreen final : public Screen
         {
             switch (form_.changed_id())
             {
+            case RowDirectLaunch:
+                context.settings.direct_launch = form_.toggle_value(RowDirectLaunch);
+                break;
+            case RowIconBadge:
+                context.settings.icon_badge = form_.toggle_value(RowIconBadge);
+                break;
             case RowSwap:
                 context.settings.swap_confirm = form_.toggle_value(RowSwap);
                 context.settings_changed = true;

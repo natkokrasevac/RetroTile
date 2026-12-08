@@ -19,6 +19,8 @@
 #include "core/tween.hpp"
 #include "fwd/image.hpp"
 #include "fwd/eden_library.hpp"
+#include "fwd/ps2_library.hpp"
+#include "fwd/psswan_library.hpp"
 #include "fwd/library_game.hpp"
 #include "fwd/psx_library.hpp"
 #include "fwd/rom_name.hpp"
@@ -28,6 +30,7 @@
 #include "gfx/gl_batch.hpp"
 #include "gfx/renderer.hpp"
 #include "net/at9_convert.hpp"
+#include "platform/app_paths.hpp"
 #include "platform/ps5/system.hpp"
 #include "ui/components/dialog.hpp"
 #include "ui/components/form.hpp"
@@ -42,6 +45,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <sys/stat.h>
 #include <mutex>
 #include <pthread.h>
 #include <string>
@@ -114,16 +118,39 @@ constexpr float kTileW = 216.0f;
 constexpr float kTileH = 120.0f;
 constexpr float kTilePitch = 236.0f;
 
+bool dir_exists(const std::string &path)
+{
+    struct stat st;
+    return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool target_installed(const std::string &forwarders_root, const char *title_id)
+{
+    if (title_id == nullptr || title_id[0] == '\0')
+        return true;
+    const std::string id(title_id);
+    return dir_exists("/user/app/" + id) || dir_exists(forwarders_root + "/" + id) ||
+           dir_exists("/data/homebrew/" + id);
+}
+
 class EditScreen final : public Screen
 {
   public:
     EditScreen(Context &context, Forwarder initial, bool editing)
         : context_(&context), forwarder_(std::move(initial)), editing_(editing)
     {
+        for (const Target &t : known_targets())
+        {
+            const bool is_generic = t.title_id[0] == '\0';
+            const bool is_current = editing_ && !is_generic && forwarder_.target == t.title_id;
+            if (is_generic || is_current ||
+                target_installed(context.settings.forwarders_root, t.title_id))
+                targets_.push_back(t);
+        }
         if (!editing_ && forwarder_.title_id.empty())
             forwarder_.title_id = new_title_id(context.settings.forwarders_root);
-        if (forwarder_.target.empty())
-            forwarder_.target = "PPSA99008";
+        if (forwarder_.target.empty() && !targets_.empty() && targets_.front().title_id[0] != '\0')
+            forwarder_.target = targets_.front().title_id;
         target_index_ = index_for_target(forwarder_.target);
         sync_stream();
         restyle(context);
@@ -153,27 +180,24 @@ class EditScreen final : public Screen
         style_keyboard_prompt(prompt_, context.theme);
     }
 
-    static int index_for_target(const std::string &id)
+    int index_for_target(const std::string &id) const
     {
-        const std::vector<Target> targets = known_targets();
-        for (std::size_t i = 0; i < targets.size(); ++i)
+        for (std::size_t i = 0; i < targets_.size(); ++i)
         {
-            if (id == targets[i].title_id && targets[i].title_id[0] != '\0')
+            if (id == targets_[i].title_id && targets_[i].title_id[0] != '\0')
                 return static_cast<int>(i);
         }
-        return static_cast<int>(targets.size()) - 1; // Generic
+        return static_cast<int>(targets_.size()) - 1; // Generic
     }
 
     bool target_is_generic() const
     {
-        const std::vector<Target> targets = known_targets();
-        return target_index_ == static_cast<int>(targets.size()) - 1;
+        return target_index_ == static_cast<int>(targets_.size()) - 1;
     }
 
     const Target &current_target() const
     {
-        static const std::vector<Target> targets = known_targets();
-        return targets[static_cast<std::size_t>(target_index_)];
+        return targets_[static_cast<std::size_t>(target_index_)];
     }
 
     // Reads what the streaming client published and lines the PC choice up with
@@ -282,6 +306,8 @@ class EditScreen final : public Screen
     {
         const bool x360 = current_target().library == GameLibrary::x360;
         const bool eden = current_target().library == GameLibrary::eden;
+        const bool ps2 = current_target().library == GameLibrary::ps2;
+        const bool psswan = current_target().library == GameLibrary::psswan;
         if (x360)
         {
             x360_install_ = find_x360_install(context.settings.forwarders_root);
@@ -289,6 +315,10 @@ class EditScreen final : public Screen
         }
         else if (eden)
             games_ = read_eden_library();
+        else if (ps2)
+            games_ = read_ps2_library();
+        else if (psswan)
+            games_ = read_psswan_library();
         else
             games_ = read_psx_library(psx_game_paths(), std::string(kPsxDataRoot) + "/covers");
         PickList list;
@@ -335,6 +365,34 @@ class EditScreen final : public Screen
             context.push(make_file_picker_screen(context, roms, {".nsp", ".xci", ".nsz", ".xcz"},
                                                  [self](const std::string &path)
                                                  { self->pick_game(eden_game_from_file(path)); }));
+            return;
+        }
+        if (current_target().library == GameLibrary::ps2)
+        {
+            context.push(make_file_picker_screen(
+                context, "/mnt/usb0", {".chd", ".iso", ".bin", ".cso", ".zso", ".gz"},
+                [self](const std::string &path)
+                {
+                    self->forwarder_.rom = path;
+                    if (self->forwarder_.display_name.empty())
+                        self->forwarder_.display_name =
+                            library_game_name(self->forwarder_.target, path);
+                    self->dirty_ = true;
+                }));
+            return;
+        }
+        if (current_target().library == GameLibrary::psswan)
+        {
+            context.push(make_file_picker_screen(
+                context, "/mnt/usb0", {".m3u", ".pbp", ".chd", ".cue", ".ccd", ".iso", ".img", ".bin"},
+                [self](const std::string &path)
+                {
+                    self->forwarder_.rom = path;
+                    if (self->forwarder_.display_name.empty())
+                        self->forwarder_.display_name =
+                            library_game_name(self->forwarder_.target, path);
+                    self->dirty_ = true;
+                }));
             return;
         }
         if (current_target().library == GameLibrary::psx)
@@ -392,9 +450,8 @@ class EditScreen final : public Screen
         (void)context;
         const int keep = form_.focus_id();
         form_.clear();
-        const std::vector<Target> targets = known_targets();
         std::vector<std::string> target_names;
-        for (const Target &target : targets)
+        for (const Target &target : targets_)
             target_names.push_back(target.name);
 
         form_.add_header(editing_ ? "Edit forwarder" : "New forwarder");
@@ -477,8 +534,15 @@ class EditScreen final : public Screen
             toasts_.push(hui::ui::StatusKind::warning, "A tile icon is required");
             return;
         }
-        const WriteResult result = write_forwarder(context.settings.forwarders_root,
-                                                   context.app_template_root, forwarder_, assets_);
+        Assets save_assets = assets_;
+        if (context.settings.icon_badge && !save_assets.icon_png.empty())
+            save_assets.icon_png = stamp_platform_badge_png(
+                save_assets.icon_png, forwarder_.target, paths::assets() + "/badges");
+        const std::string direct_template =
+            context.settings.direct_launch ? context.direct_template_root : std::string{};
+        const WriteResult result =
+            write_forwarder(context.settings.forwarders_root, context.app_template_root,
+                            forwarder_, save_assets, direct_template);
         if (result.ok)
         {
             hui::sys::log("[FWD] ui-generate title=%s name=\"%s\" ok=1",
@@ -562,9 +626,17 @@ class EditScreen final : public Screen
             target_index_ = form_.choice_index(RowTarget);
             if (!target_is_generic())
                 forwarder_.target = current_target().title_id;
-            else if (forwarder_.target == "PPSA99008" || forwarder_.target == "PPSA99016" ||
-                     forwarder_.target == "PPSA99764" || forwarder_.target == "PPSA99203")
-                forwarder_.target.clear();
+            else
+            {
+                for (const Target &t : known_targets())
+                {
+                    if (t.title_id[0] != '\0' && forwarder_.target == t.title_id)
+                    {
+                        forwarder_.target.clear();
+                        break;
+                    }
+                }
+            }
             sync_stream();
             build(context);
         }
@@ -902,8 +974,15 @@ class EditScreen final : public Screen
                 icon_tex_ = 0;
             }
             if (!assets_.icon_png.empty())
-                icon_tex_ = upload_image_texture(context.renderer, assets_.icon_png.data(),
-                                                 assets_.icon_png.size());
+            {
+                const std::vector<unsigned char> preview_png =
+                    context.settings.icon_badge
+                        ? stamp_platform_badge_png(assets_.icon_png, forwarder_.target,
+                                                   paths::assets() + "/badges")
+                        : assets_.icon_png;
+                icon_tex_ = upload_image_texture(context.renderer, preview_png.data(),
+                                                 preview_png.size());
+            }
         }
         if (background_dirty_)
         {
@@ -1203,6 +1282,7 @@ class EditScreen final : public Screen
     Forwarder forwarder_;
     Assets assets_;
     bool editing_;
+    std::vector<Target> targets_;
     int target_index_ = 0;
     bool dirty_ = false;
     Prompting prompting_ = Prompting::none;

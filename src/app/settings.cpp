@@ -79,6 +79,10 @@ Settings Settings::load(const std::string &path)
             settings.reduced_motion = to_bool(value);
         else if (key == "convert_audio_online")
             settings.convert_audio_online = to_bool(value);
+        else if (key == "direct_launch")
+            settings.direct_launch = to_bool(value);
+        else if (key == "icon_badge")
+            settings.icon_badge = to_bool(value);
     }
     if (settings.steamgriddb_key.empty())
         settings.steamgriddb_key = kBuiltinSteamGridDbKey;
@@ -98,6 +102,8 @@ std::string Settings::save(const std::string &path) const
     text += std::string("sounds=") + (sounds ? "1" : "0") + "\n";
     text += std::string("reduced_motion=") + (reduced_motion ? "1" : "0") + "\n";
     text += std::string("convert_audio_online=") + (convert_audio_online ? "1" : "0") + "\n";
+    text += std::string("direct_launch=") + (direct_launch ? "1" : "0") + "\n";
+    text += std::string("icon_badge=") + (icon_badge ? "1" : "0") + "\n";
     return hui::save::write_atomic(path, text);
 }
 

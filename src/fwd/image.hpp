@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace fwd
@@ -73,6 +74,14 @@ bool decode_bc7_dds(const unsigned char *dds, std::size_t size, int &w, int &h,
 
 // The target dimensions, for callers.
 bool write_png_file(const char *path, const unsigned char *rgba, int w, int h);
+
+// Stamps a sleek white rounded platform badge (loaded from badges_dir/<platform>.png,
+// falling back to a vector pill) into the bottom-right corner of a 512x512 icon PNG
+// based on the target emulator's Title ID. Returns the original PNG bytes if target
+// has no badge.
+std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned char> &png,
+                                                    const std::string &target_title_id,
+                                                    const std::string &badges_dir = {});
 
 constexpr int kIconSize = 512;
 constexpr int kBackgroundWidth = 1920;

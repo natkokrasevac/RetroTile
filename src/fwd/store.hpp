@@ -39,8 +39,15 @@ bool load_forwarder(const std::string &dir, Forwarder &out);
 // art is supplied. Icon is required when the folder does not already have one.
 // Writes to a temporary sibling and renames into place so a scan never sees a
 // half-written tile.
+//
+// When direct_template_root is non-empty and the target emulator lives under
+// root (or /data/homebrew), writes the direct LoadExec stub from
+// direct_template_root, hardlinks the target's eboot.bin as emulator.bin along
+// with its runtime files, and inherits its attribute*/kernel param.json fields
+// so the emulator runs under the tile's own Title ID (native PS5 play time).
 WriteResult write_forwarder(const std::string &root, const std::string &template_root,
-                            const Forwarder &forwarder, const Assets &assets);
+                            const Forwarder &forwarder, const Assets &assets,
+                            const std::string &direct_template_root = {});
 
 // Removes a forwarder folder and everything in it.
 bool remove_forwarder(const std::string &root, const std::string &title_id);
