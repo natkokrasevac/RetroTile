@@ -103,6 +103,7 @@ LAUNCHER_ELF := assets/launcher/fwd-launcher.elf
 FORWARDER_EBOOT := assets/forwarder-template/eboot.bin
 DIRECT_FORWARDER_EBOOT := assets/direct-forwarder-template/eboot.bin
 DIRECT_DAEMON_ELF := assets/direct-forwarder-template/direct-daemon.elf
+DIRECT_LAPY_SERVICE_ELF := assets/direct-forwarder-template/lapy-service.elf
 
 $(LAUNCHER_ELF): $(FWD_STD)/template/launcher.elf
 	@mkdir -p $(dir $@)
@@ -129,6 +130,15 @@ $(DIRECT_DAEMON_ELF): tools/direct-forwarder/daemon/main.c
 	@printf '%s\n' '==> [direct] Building the zero-copy nullfs mount daemon'
 	@mkdir -p $(dir $@)
 	@$(PAYLOAD_SDK)/bin/prospero-clang -Wall -Wextra -Werror -O2 -o $@ $< -lkernel_sys
+
+$(DIRECT_LAPY_SERVICE_ELF):
+	@printf '%s\n' '==> [direct] Building the resident Lapy wildcard service daemon'
+	@mkdir -p $(dir $@)
+	@python3 .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7/tools/build_owned_daemon.py \
+		--sdk "$(CURDIR)/.deps/lapy/ps5-payload-sdk-v0.42" \
+		--logging-client "$(CURDIR)/.deps/lapy/ps5log-1ae1f918" \
+		--service >/dev/null
+	@cp .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7/build/owned_root_daemon-service/lapy-root-daemon.elf $@
 
 .PHONY: standard-template
 standard-template: $(RUNTIME)
@@ -344,7 +354,7 @@ $(RUNTIME): $(RUNTIME_INPUTS)
 	@printf '%s\n' '==> [libc] Generating the missing or outdated runtime'
 	@bash tools/rebuild-libc.sh
 
-app: $(RUNTIME) opengl $(LAUNCHER_ELF) $(FORWARDER_EBOOT) $(DIRECT_FORWARDER_EBOOT) $(DIRECT_DAEMON_ELF)
+app: $(RUNTIME) opengl $(LAUNCHER_ELF) $(FORWARDER_EBOOT) $(DIRECT_FORWARDER_EBOOT) $(DIRECT_DAEMON_ELF) $(DIRECT_LAPY_SERVICE_ELF)
 	@printf '%s\n' '==> [app] Compiling, linking, signing, and assembling the app folder'
 	@bash tools/build.sh Folder
 

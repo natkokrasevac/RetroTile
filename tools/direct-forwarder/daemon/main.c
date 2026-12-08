@@ -36,8 +36,11 @@
 #include <unistd.h>
 
 #define DIRECT_DAEMON_PORT 10201
+#define ELFLDR_PORT 9021
 #define LOG_DIR "/data/forwarder-manager"
 #define LOG_PATH LOG_DIR "/direct-daemon.log"
+#define LAPY_SERVICE_PATH LOG_DIR "/lapy-service.elf"
+#define LAPY_BOOT_STAMP LOG_DIR "/lapy-service.boot"
 #define MAX_SESSIONS 8
 #define MAX_MOUNTS 48
 #define PATH_MAX_LEN 512
@@ -518,6 +521,98 @@ static void handle_client(int fd)
     (void)send(fd, "ERR unknown command\n", 20, 0);
 }
 
+static void ensure_lapy_service_once_per_boot(void)
+{
+    if (!is_file(LAPY_SERVICE_PATH))
+        return;
+
+    struct timeval bt = {0, 0};
+    size_t bt_len = sizeof(bt);
+    int mib[2] = {CTL_KERN, KERN_BOOTTIME};
+    if (sysctl(mib, 2, &bt, &bt_len, NULL, 0) != 0 || bt.tv_sec == 0)
+        return;
+
+    char boot_str[64];
+    snprintf(boot_str, sizeof(boot_str), "%lld", (long long)bt.tv_sec);
+    char prev_str[64] = "";
+    if (read_small_file(LAPY_BOOT_STAMP, prev_str, sizeof(prev_str)) &&
+        strcmp(prev_str, boot_str) == 0)
+        return;
+
+    int efd = open(LAPY_SERVICE_PATH, O_RDONLY);
+    if (efd < 0)
+        return;
+    struct stat st;
+    if (fstat(efd, &st) != 0 || st.st_size <= 0 || st.st_size > (8 * 1024 * 1024))
+    {
+        close(efd);
+        return;
+    }
+    unsigned char *buf = (unsigned char *)malloc((size_t)st.st_size);
+    if (!buf)
+    {
+        close(efd);
+        return;
+    }
+    size_t got = 0;
+    while (got < (size_t)st.st_size)
+    {
+        ssize_t n = read(efd, buf + got, (size_t)st.st_size - got);
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    close(efd);
+
+    bool sent = false;
+    if (got == (size_t)st.st_size)
+    {
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s >= 0)
+        {
+            struct timeval tv = {3, 0};
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+            struct sockaddr_in addr;
+            memset(&addr, 0, sizeof(addr));
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(ELFLDR_PORT);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0)
+            {
+                size_t off = 0;
+                while (off < got)
+                {
+                    ssize_t n = send(s, buf + off, got - off, 0);
+                    if (n <= 0)
+                        break;
+                    off += (size_t)n;
+                }
+                sent = (off == got);
+            }
+            close(s);
+        }
+    }
+    free(buf);
+
+    if (sent)
+    {
+        int sfd = open(LAPY_BOOT_STAMP, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (sfd >= 0)
+        {
+            (void)write(sfd, boot_str, strlen(boot_str));
+            (void)write(sfd, "\n", 1);
+            close(sfd);
+        }
+        log_line("auto-injected %s (%zu bytes) for boot=%s", LAPY_SERVICE_PATH, got, boot_str);
+        usleep(250000);
+    }
+    else
+    {
+        log_line("WARN failed to auto-inject %s via elfldr:%d", LAPY_SERVICE_PATH, ELFLDR_PORT);
+    }
+}
+
 static void stop_existing_daemon(void)
 {
     int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -548,6 +643,7 @@ int main(void)
     log_line("=== direct-daemon starting (pid=%d) ===", (int)getpid());
 
     stop_existing_daemon();
+    ensure_lapy_service_once_per_boot();
 
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0)

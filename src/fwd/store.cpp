@@ -454,6 +454,14 @@ bool populate_direct_tile(const std::string &target_dir, const std::string &tile
             error = std::string("cannot copy direct-daemon.elf: ") + std::strerror(errno);
             return false;
         }
+        // Stage the shared wildcard Lapy service daemon once in /data/forwarder-manager/
+        // so direct-daemon.elf can auto-start it once per boot (zero manual setup).
+        const std::string lapy_src = direct_template_root + "/lapy-service.elf";
+        if (is_file(lapy_src))
+        {
+            (void)::mkdir("/data/forwarder-manager", 0777);
+            (void)copy_file_mode(lapy_src, "/data/forwarder-manager/lapy-service.elf", 0777);
+        }
         if (::mkdir((tile_dir + "/emu").c_str(), 0777) != 0 && errno != EEXIST)
         {
             error = std::string("cannot create emu mountpoint: ") + std::strerror(errno);
