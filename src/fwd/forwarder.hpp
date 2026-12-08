@@ -30,9 +30,11 @@ struct Argument
 enum class GameLibrary : std::uint8_t
 {
     none,
-    x360, // PS5X360
-    psx,  // SwanStationPS5
-    eden, // ProsperoEden
+    x360,   // PS5X360
+    psx,    // SwanStationPS5
+    eden,   // ProsperoEden
+    ps2,    // PS5SX2
+    psswan, // PSSwanStation (Press5elect)
 };
 
 // A known target app, for the picker.

@@ -6,6 +6,7 @@
 
 #include "fwd/forwarder.hpp"
 #include "fwd/eden_library.hpp"
+#include "fwd/ps2_library.hpp"
 #include "fwd/psx_library.hpp"
 #include "fwd/x360_library.hpp"
 
@@ -21,10 +22,13 @@ std::string library_game_name(const std::string &target, const std::string &path
     case GameLibrary::x360:
         return x360_game_name(path);
     case GameLibrary::psx:
+    case GameLibrary::psswan:
     {
         const std::size_t slash = path.find_last_of('/');
         return psx_game_title(slash == std::string::npos ? path : path.substr(slash + 1));
     }
+    case GameLibrary::ps2:
+        return ps2_game_title(path);
     case GameLibrary::none:
         break;
     }

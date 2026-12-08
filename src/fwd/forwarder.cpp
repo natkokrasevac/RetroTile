@@ -56,11 +56,14 @@ std::vector<Target> known_targets()
         {"PPSA99016", "ProsperoEden ( Mirror )", true, true, false, Feature::none, false,
          GameLibrary::eden},                    // Nintendo Switch (Eden, mirror title ID)
         {"PPSA99764", "Porpoise", true, false}, // GameCube / Wii (RetroArch)
-        {"PPSA99203", "PS5SX2", true, false},   // PlayStation 2 (PCSX2)
+        {"PPSA99203", "PS5SX2", true, false, false, Feature::none, false,
+         GameLibrary::ps2}, // PlayStation 2 (PS5SX2 / PCSX2)
         {"PPSA50011", "PS5X360", true, false, false, Feature::none, true,
          GameLibrary::x360}, // Xbox 360
         {"PPSA98510", "SwanStationPS5", true, true, false, Feature::none, false,
          GameLibrary::psx}, // PlayStation (SwanStationPS5)
+        {"PPSA99248", "PSSwanStation", true, true, false, Feature::none, false,
+         GameLibrary::psswan}, // PlayStation (Press5elect/PSSwanStation)
         {"PPSA00000", "Payload", true, false, false, Feature::payload_target}, // ELF payloads
         {"PPSA99002", "ProsperoLight", false, true, true}, // Moonlight/Sunshine streaming
         {"", "Generic (enter a title ID)", false, false},

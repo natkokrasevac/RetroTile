@@ -31,6 +31,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <vector>
 
 namespace fwd
@@ -43,6 +44,21 @@ using hui::gfx::Color;
 using hui::gfx::Rect;
 
 const Color kWhite = Color::rgb(0xffffff);
+
+bool dir_exists(const std::string &path)
+{
+    struct stat st;
+    return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool target_installed(const std::string &forwarders_root, const char *title_id)
+{
+    if (title_id == nullptr || title_id[0] == '\0')
+        return false;
+    const std::string id(title_id);
+    return dir_exists("/user/app/" + id) || dir_exists(forwarders_root + "/" + id) ||
+           dir_exists("/data/homebrew/" + id);
+}
 
 constexpr float kMargin = 96.0f;
 constexpr float kCard = 200.0f;
@@ -129,7 +145,8 @@ class HomeScreen final : public Screen
         // ones with an installed forwarder, then any extra target seen on disk.
         systems_.clear();
         for (const Target &target : known_targets())
-            if (target.title_id[0] != '\0')
+            if (target.title_id[0] != '\0' &&
+                target_installed(context.settings.forwarders_root, target.title_id))
                 systems_.push_back(target.name);
         for (const Forwarder &f : forwarders_)
         {
