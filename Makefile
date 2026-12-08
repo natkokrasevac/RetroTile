@@ -101,6 +101,8 @@ FWD_STD := external/ps5-forwarder-format
 PAYLOAD_SDK := $(CURDIR)/.deps/native/ps5-payload-sdk
 LAUNCHER_ELF := assets/launcher/fwd-launcher.elf
 FORWARDER_EBOOT := assets/forwarder-template/eboot.bin
+DIRECT_FORWARDER_EBOOT := assets/direct-forwarder-template/eboot.bin
+DIRECT_DAEMON_ELF := assets/direct-forwarder-template/direct-daemon.elf
 
 $(LAUNCHER_ELF): $(FWD_STD)/template/launcher.elf
 	@mkdir -p $(dir $@)
@@ -110,6 +112,23 @@ $(FORWARDER_EBOOT): $(FWD_STD)/template/eboot.bin $(FWD_STD)/template/sce_module
 	@mkdir -p assets/forwarder-template/sce_module
 	@cp $(FWD_STD)/template/eboot.bin $@
 	@cp $(FWD_STD)/template/sce_module/libc.prx assets/forwarder-template/sce_module/libc.prx
+
+$(DIRECT_FORWARDER_EBOOT): $(RUNTIME) tools/direct-forwarder/src/main.c tools/direct-forwarder/src/psfwd_lib.c tools/direct-forwarder/param.json
+	@printf '%s\n' '==> [direct] Building the direct-exec forwarder template'
+	@APP_SOURCE_DIR=tools/direct-forwarder/src APP_PARAM=tools/direct-forwarder/param.json \
+		APP_INCLUDE_PATHS=$(FWD_STD)/include APP_SCE_SYS=sce_sys APP_ASSETS= \
+		APP_DEFINITIONS= APP_STATIC_ARCHIVES= APP_IMPORT_STUBS= APP_WRAP_SYMBOLS= \
+		APP_RUNTIME_MODULES= APP_ROOT_FILES= APP_LAPY_HELPER=0 PACBREW_PACKAGES= \
+		bash tools/build.sh Folder >/dev/null
+	@mkdir -p assets/direct-forwarder-template/sce_module
+	@cp dist/PPSA99101/eboot.bin $@
+	@cp dist/PPSA99101/sce_module/libc.prx assets/direct-forwarder-template/sce_module/libc.prx
+	@rm -rf dist/PPSA99101 dist/PPSA99101.zip
+
+$(DIRECT_DAEMON_ELF): tools/direct-forwarder/daemon/main.c
+	@printf '%s\n' '==> [direct] Building the zero-copy nullfs mount daemon'
+	@mkdir -p $(dir $@)
+	@$(PAYLOAD_SDK)/bin/prospero-clang -Wall -Wextra -Werror -O2 -o $@ $< -lkernel_sys
 
 .PHONY: standard-template
 standard-template: $(RUNTIME)
@@ -202,7 +221,7 @@ test-psx-library:
 		-o build/tests/psfwd.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_psx_library.cpp \
-		src/fwd/psx_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
+		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/psfwd.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_psx_library
 	@build/tests/test_psx_library
@@ -217,7 +236,7 @@ test-eden-library:
 		-o build/tests/eden-image.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_eden_library.cpp \
-		src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/psx_library.cpp src/fwd/x360_library.cpp \
+		src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/x360_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/eden-psfwd.o build/tests/eden-image.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_eden_library
 	@build/tests/test_eden_library
@@ -325,7 +344,7 @@ $(RUNTIME): $(RUNTIME_INPUTS)
 	@printf '%s\n' '==> [libc] Generating the missing or outdated runtime'
 	@bash tools/rebuild-libc.sh
 
-app: $(RUNTIME) opengl $(LAUNCHER_ELF) $(FORWARDER_EBOOT)
+app: $(RUNTIME) opengl $(LAUNCHER_ELF) $(FORWARDER_EBOOT) $(DIRECT_FORWARDER_EBOOT) $(DIRECT_DAEMON_ELF)
 	@printf '%s\n' '==> [app] Compiling, linking, signing, and assembling the app folder'
 	@bash tools/build.sh Folder
 

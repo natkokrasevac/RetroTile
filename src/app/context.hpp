@@ -28,8 +28,9 @@ struct Context
     hui::gfx::Renderer &renderer;
     hui::ui::Theme theme;
     Settings settings;
-    std::string data_root;         // /data/forwarder-manager (download0 if not elevated)
-    std::string app_template_root; // <app>/assets/forwarder-template
+    std::string data_root;            // /data/forwarder-manager (download0 if not elevated)
+    std::string app_template_root;    // <app>/assets/forwarder-template
+    std::string direct_template_root; // <app>/assets/direct-forwarder-template
     bool elevated = false;         // /data is reachable (Lapy said yes)
     std::string elevation_status;
     std::string version;

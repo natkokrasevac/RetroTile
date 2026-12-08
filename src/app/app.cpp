@@ -67,6 +67,7 @@ App::App(const hui::ui::Fonts &fonts, hui::gfx::Renderer &renderer, std::string 
     context_->music = music_.get();
     context_->data_root = std::move(data_root);
     context_->app_template_root = paths::assets() + "/forwarder-template";
+    context_->direct_template_root = paths::assets() + "/direct-forwarder-template";
     context_->settings = Settings::load(context_->data_root + "/settings.txt");
     if (elevated)
     {

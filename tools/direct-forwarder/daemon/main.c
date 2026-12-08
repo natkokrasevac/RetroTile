@@ -1,0 +1,602 @@
+// ps5fwdgen - Zero-copy nullfs mount daemon for Direct Launch tiles.
+// Copyright (C) 2026 natko
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Listens on 127.0.0.1:10201. When a Direct Launch stub starts inside a tile
+// sandbox (/mnt/sandbox/<TITLE>_NNN/app0), it requests:
+//   MOUNT <tileId> <targetId>\n
+// The daemon bind-mounts the target emulator directory onto <app0>/emu and
+// each target subdirectory (sce_module, assets, ui, memcards, ...) onto
+// <app0>/<subdir> via FreeBSD nullfs (nmount), then replies "OK\n".
+// A background reaper thread monitors live processes for <tileId> via
+// KERN_PROC_PROC + sceKernelGetAppInfo and unmounts everything cleanly with
+// MNT_FORCE once the game exits.
+
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/uio.h>
+#include <sys/user.h>
+#include <time.h>
+#include <unistd.h>
+
+#define DIRECT_DAEMON_PORT 10201
+#define LOG_DIR "/data/forwarder-manager"
+#define LOG_PATH LOG_DIR "/direct-daemon.log"
+#define MAX_SESSIONS 8
+#define MAX_MOUNTS 48
+#define PATH_MAX_LEN 512
+
+extern int sceKernelGetAppInfo(pid_t pid, void *info);
+
+typedef struct
+{
+    bool active;
+    char title_id[16];
+    char sandbox_app0[PATH_MAX_LEN];
+    char mounts[MAX_MOUNTS][PATH_MAX_LEN];
+    int mount_count;
+    int miss_ticks;
+    time_t mounted_at;
+} MountSession;
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static MountSession g_sessions[MAX_SESSIONS];
+static volatile int g_quit = 0;
+static int g_log_fd = -1;
+
+static void log_line(const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    if ((size_t)n > sizeof(buf) - 2)
+        n = (int)sizeof(buf) - 2;
+    buf[n++] = '\n';
+    if (g_log_fd >= 0)
+    {
+        (void)write(g_log_fd, buf, (size_t)n);
+        (void)fsync(g_log_fd);
+    }
+}
+
+static bool dir_has_only_libc_prx(const char *path)
+{
+    DIR *dir = opendir(path);
+    if (!dir)
+        return true;
+    bool only_libc = true;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL)
+    {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+        if (strcmp(ent->d_name, "libc.prx") != 0)
+        {
+            only_libc = false;
+            break;
+        }
+    }
+    closedir(dir);
+    return only_libc;
+}
+
+static bool valid_title_id(const char *s)
+{
+    if (!s)
+        return false;
+    size_t len = strlen(s);
+    if (len < 4 || len > 12)
+        return false;
+    for (size_t i = 0; i < len; ++i)
+    {
+        unsigned char c = (unsigned char)s[i];
+        if (!isalnum(c))
+            return false;
+    }
+    return true;
+}
+
+static bool is_dir(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static bool is_file(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static bool read_small_file(const char *path, char *out, size_t out_size)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return false;
+    ssize_t n = read(fd, out, out_size - 1);
+    close(fd);
+    if (n <= 0)
+        return false;
+    out[n] = '\0';
+    while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' '))
+        out[--n] = '\0';
+    return n > 0;
+}
+
+static bool find_title_dir(const char *title_id, bool require_eboot, char *out, size_t out_size)
+{
+    char lnk_path[256];
+    char lnk_val[PATH_MAX_LEN];
+    snprintf(lnk_path, sizeof(lnk_path), "/user/app/%s/mount.lnk", title_id);
+    if (read_small_file(lnk_path, lnk_val, sizeof(lnk_val)))
+    {
+        char probe[PATH_MAX_LEN + 32];
+        snprintf(probe, sizeof(probe), "%s/eboot.bin", lnk_val);
+        if (!require_eboot ? is_dir(lnk_val) : is_file(probe))
+        {
+            snprintf(out, out_size, "%s", lnk_val);
+            return true;
+        }
+    }
+    snprintf(out, out_size, "/data/homebrew/%s", title_id);
+    if (require_eboot)
+    {
+        char probe[PATH_MAX_LEN + 32];
+        snprintf(probe, sizeof(probe), "%s/eboot.bin", out);
+        return is_file(probe);
+    }
+    return is_dir(out);
+}
+
+static bool find_sandbox_app0(const char *title_id, char *out, size_t out_size)
+{
+    DIR *dir = opendir("/mnt/sandbox");
+    if (!dir)
+        return false;
+    size_t prefix_len = strlen(title_id);
+    int best_idx = -1;
+    char best_path[PATH_MAX_LEN] = "";
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL)
+    {
+        const char *name = ent->d_name;
+        if (strncmp(name, title_id, prefix_len) != 0 || name[prefix_len] != '_')
+            continue;
+        const char *num = name + prefix_len + 1;
+        if (*num == '\0')
+            continue;
+        bool all_digits = true;
+        for (const char *p = num; *p; ++p)
+        {
+            if (!isdigit((unsigned char)*p))
+            {
+                all_digits = false;
+                break;
+            }
+        }
+        if (!all_digits)
+            continue;
+        int idx = atoi(num);
+        char candidate[PATH_MAX_LEN];
+        char param[PATH_MAX_LEN + 32];
+        snprintf(candidate, sizeof(candidate), "/mnt/sandbox/%s/app0", name);
+        snprintf(param, sizeof(param), "%s/sce_sys/param.json", candidate);
+        if (is_file(param) && idx >= best_idx)
+        {
+            best_idx = idx;
+            snprintf(best_path, sizeof(best_path), "%s", candidate);
+        }
+    }
+    closedir(dir);
+    if (best_idx < 0)
+        return false;
+    snprintf(out, out_size, "%s", best_path);
+    return true;
+}
+
+static int mount_nullfs(const char *src, const char *dst)
+{
+    struct iovec iov[6];
+    iov[0].iov_base = (void *)"fstype";
+    iov[0].iov_len = 7;
+    iov[1].iov_base = (void *)"nullfs";
+    iov[1].iov_len = 7;
+    iov[2].iov_base = (void *)"fspath";
+    iov[2].iov_len = 7;
+    iov[3].iov_base = (void *)dst;
+    iov[3].iov_len = strlen(dst) + 1;
+    iov[4].iov_base = (void *)"target";
+    iov[4].iov_len = 7;
+    iov[5].iov_base = (void *)src;
+    iov[5].iov_len = strlen(src) + 1;
+    return nmount(iov, 6, 0);
+}
+
+// Try safe non-forced unmount(path, 0) on every mount in reverse order.
+// Returns true once every mount is gone (0, ENOENT, or EINVAL); returns false
+// if any mount is still EBUSY so the reaper can retry on the next 50 ms tick.
+static bool unmount_session_locked(MountSession *s, const char *reason)
+{
+    if (!s->active)
+        return true;
+    int remaining = 0;
+    for (int i = s->mount_count - 1; i >= 0; --i)
+    {
+        if (s->mounts[i][0] == '\0')
+            continue;
+        log_line("unmount %s (%s): trying %s", s->title_id, reason, s->mounts[i]);
+        int rc = unmount(s->mounts[i], 0);
+        int e = errno;
+        if (rc == 0 || e == ENOENT || e == EINVAL)
+        {
+            log_line("  unmount(%s) done rc=%d errno=%d", s->mounts[i], rc, e);
+            s->mounts[i][0] = '\0';
+        }
+        else
+        {
+            log_line("  unmount(%s) busy/err rc=%d errno=%d", s->mounts[i], rc, e);
+            remaining++;
+        }
+    }
+    if (remaining == 0)
+    {
+        log_line("unmount %s (%s): all mounts cleared", s->title_id, reason);
+        memset(s, 0, sizeof(*s));
+        return true;
+    }
+    return false;
+}
+
+static bool buf_contains_title_id(const char *buf, size_t len, const char *title_id)
+{
+    size_t tid_len = strlen(title_id);
+    if (tid_len == 0 || len <= tid_len)
+        return false;
+    for (size_t i = 0; i + tid_len < len; ++i)
+    {
+        if (memcmp(buf + i, title_id, tid_len) == 0 && buf[i + tid_len] == '\0')
+            return true;
+    }
+    return false;
+}
+
+static bool title_has_live_process(const char *title_id)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t buf_size = 0;
+    if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) != 0 || buf_size == 0)
+        return true; // fail safe: don't unmount on sysctl error
+    char *buf = (char *)malloc(buf_size);
+    if (!buf)
+        return true;
+    bool alive = false;
+    if (sysctl(mib, 4, buf, &buf_size, NULL, 0) == 0)
+    {
+        for (size_t off = 0; off + sizeof(struct kinfo_proc) <= buf_size;)
+        {
+            struct kinfo_proc *ki = (struct kinfo_proc *)(buf + off);
+            if (ki->ki_structsize <= 0)
+                break;
+            off += (size_t)ki->ki_structsize;
+            if (ki->ki_pid <= 1 || ki->ki_stat == SZOMB)
+                continue;
+            char app_info[256];
+            memset(app_info, 0, sizeof(app_info));
+            if (sceKernelGetAppInfo(ki->ki_pid, app_info) == 0 &&
+                buf_contains_title_id(app_info, sizeof(app_info), title_id))
+            {
+                alive = true;
+                break;
+            }
+        }
+    }
+    else
+    {
+        alive = true;
+    }
+    free(buf);
+    return alive;
+}
+
+static void *reaper_thread(void *arg)
+{
+    (void)arg;
+    while (!g_quit)
+    {
+        bool any_active = false;
+        pthread_mutex_lock(&g_lock);
+        time_t now = time(NULL);
+        for (int i = 0; i < MAX_SESSIONS; ++i)
+        {
+            MountSession *s = &g_sessions[i];
+            if (!s->active)
+                continue;
+            any_active = true;
+            // Give LoadExec handoff at least 3 seconds before checking exit.
+            if (now - s->mounted_at < 3)
+                continue;
+            if (title_has_live_process(s->title_id))
+            {
+                s->miss_ticks = 0;
+            }
+            else
+            {
+                s->miss_ticks++;
+                unmount_session_locked(s, "title exited");
+            }
+        }
+        pthread_mutex_unlock(&g_lock);
+        usleep(any_active ? 50000 : 250000); // 50 ms when active, 250 ms when idle
+    }
+    return NULL;
+}
+
+static bool handle_mount(const char *title_id, const char *target_id, char *err, size_t err_size)
+{
+    char target_dir[PATH_MAX_LEN];
+    char tile_dir[PATH_MAX_LEN];
+    char app0[PATH_MAX_LEN];
+
+    if (!find_title_dir(target_id, true, target_dir, sizeof(target_dir)))
+    {
+        snprintf(err, err_size, "target emulator %s not found", target_id);
+        return false;
+    }
+    if (!find_title_dir(title_id, false, tile_dir, sizeof(tile_dir)))
+    {
+        snprintf(err, err_size, "tile dir %s not found", title_id);
+        return false;
+    }
+    if (!find_sandbox_app0(title_id, app0, sizeof(app0)))
+    {
+        snprintf(err, err_size, "active sandbox for %s not found", title_id);
+        return false;
+    }
+
+    log_line("MOUNT %s -> %s (target=%s app0=%s)", title_id, target_id, target_dir, app0);
+
+    pthread_mutex_lock(&g_lock);
+    MountSession *slot = NULL;
+    for (int i = 0; i < MAX_SESSIONS; ++i)
+    {
+        if (g_sessions[i].active && strcmp(g_sessions[i].title_id, title_id) == 0)
+        {
+            unmount_session_locked(&g_sessions[i], "remount");
+            slot = &g_sessions[i];
+            break;
+        }
+        if (!g_sessions[i].active && slot == NULL)
+            slot = &g_sessions[i];
+    }
+    if (slot == NULL)
+    {
+        pthread_mutex_unlock(&g_lock);
+        snprintf(err, err_size, "too many active mount sessions");
+        return false;
+    }
+
+    memset(slot, 0, sizeof(*slot));
+    slot->active = true;
+    snprintf(slot->title_id, sizeof(slot->title_id), "%s", title_id);
+    snprintf(slot->sandbox_app0, sizeof(slot->sandbox_app0), "%s", app0);
+    slot->mounted_at = time(NULL);
+
+    // 1. Mount <target_dir> -> <app0>/emu
+    char tile_emu[PATH_MAX_LEN + 16];
+    char app0_emu[PATH_MAX_LEN + 16];
+    snprintf(tile_emu, sizeof(tile_emu), "%s/emu", tile_dir);
+    snprintf(app0_emu, sizeof(app0_emu), "%s/emu", app0);
+    (void)mkdir(tile_emu, 0777);
+    if (mount_nullfs(target_dir, app0_emu) != 0)
+    {
+        int e = errno;
+        log_line("  nmount(%s -> %s) FAILED errno=%d", target_dir, app0_emu, e);
+        unmount_session_locked(slot, "emu mount failed");
+        pthread_mutex_unlock(&g_lock);
+        snprintf(err, err_size, "nmount emu failed errno=%d", e);
+        return false;
+    }
+    snprintf(slot->mounts[slot->mount_count++], PATH_MAX_LEN, "%s", app0_emu);
+    log_line("  mounted %s -> %s", target_dir, app0_emu);
+
+    // 2. Mount every subdirectory of <target_dir> (except sce_sys) onto <app0>/<subdir>
+    DIR *dir = opendir(target_dir);
+    if (dir)
+    {
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL && slot->mount_count < MAX_MOUNTS)
+        {
+            const char *name = ent->d_name;
+            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ||
+                strcmp(name, "sce_sys") == 0 || strcmp(name, "emu") == 0)
+                continue;
+            char src_sub[PATH_MAX_LEN + 64];
+            snprintf(src_sub, sizeof(src_sub), "%s/%s", target_dir, name);
+            if (!is_dir(src_sub))
+                continue;
+            // Never overmount sce_module while direct-forwarder has libc.prx open
+            // unless the target emulator actually ships extra PRX modules.
+            if (strcmp(name, "sce_module") == 0 && dir_has_only_libc_prx(src_sub))
+                continue;
+            char tile_sub[PATH_MAX_LEN + 64];
+            char app0_sub[PATH_MAX_LEN + 64];
+            snprintf(tile_sub, sizeof(tile_sub), "%s/%s", tile_dir, name);
+            snprintf(app0_sub, sizeof(app0_sub), "%s/%s", app0, name);
+            (void)mkdir(tile_sub, 0777);
+            if (mount_nullfs(src_sub, app0_sub) == 0)
+            {
+                snprintf(slot->mounts[slot->mount_count++], PATH_MAX_LEN, "%s", app0_sub);
+                log_line("  mounted %s -> %s", src_sub, app0_sub);
+            }
+            else
+            {
+                log_line("  WARN nmount(%s -> %s) errno=%d", src_sub, app0_sub, errno);
+            }
+        }
+        closedir(dir);
+    }
+
+    pthread_mutex_unlock(&g_lock);
+    return true;
+}
+
+static void handle_client(int fd)
+{
+    struct timeval tv = {5, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    char req[256];
+    size_t got = 0;
+    while (got + 1 < sizeof(req))
+    {
+        ssize_t n = recv(fd, req + got, sizeof(req) - 1 - got, 0);
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+        if (memchr(req, '\n', got) != NULL)
+            break;
+    }
+    req[got] = '\0';
+    while (got > 0 && (req[got - 1] == '\n' || req[got - 1] == '\r'))
+        req[--got] = '\0';
+
+    if (strcmp(req, "PING") == 0)
+    {
+        (void)send(fd, "PONG\n", 5, 0);
+        return;
+    }
+    if (strcmp(req, "QUIT") == 0)
+    {
+        (void)send(fd, "BYE\n", 4, 0);
+        g_quit = 1;
+        return;
+    }
+    if (strncmp(req, "MOUNT ", 6) == 0)
+    {
+        char tid[32] = "";
+        char target[32] = "";
+        if (sscanf(req + 6, "%31s %31s", tid, target) != 2 ||
+            !valid_title_id(tid) || !valid_title_id(target))
+        {
+            (void)send(fd, "ERR bad arguments\n", 18, 0);
+            return;
+        }
+        char err[256] = "";
+        if (handle_mount(tid, target, err, sizeof(err)))
+        {
+            (void)send(fd, "OK\n", 3, 0);
+        }
+        else
+        {
+            char reply[300];
+            int n = snprintf(reply, sizeof(reply), "ERR %s\n", err);
+            (void)send(fd, reply, (size_t)n, 0);
+        }
+        return;
+    }
+    (void)send(fd, "ERR unknown command\n", 20, 0);
+}
+
+static void stop_existing_daemon(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0)
+        return;
+    struct timeval tv = {1, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(DIRECT_DAEMON_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0)
+    {
+        (void)send(s, "QUIT\n", 5, 0);
+        char buf[16];
+        (void)recv(s, buf, sizeof(buf), 0);
+        usleep(200000);
+    }
+    close(s);
+}
+
+int main(void)
+{
+    (void)mkdir(LOG_DIR, 0777);
+    g_log_fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    log_line("=== direct-daemon starting (pid=%d) ===", (int)getpid());
+
+    stop_existing_daemon();
+
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    if (srv < 0)
+    {
+        log_line("socket failed errno=%d", errno);
+        return 1;
+    }
+    int one = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(DIRECT_DAEMON_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(srv, 8) != 0)
+    {
+        log_line("bind/listen on 127.0.0.1:%d failed errno=%d", DIRECT_DAEMON_PORT, errno);
+        close(srv);
+        return 1;
+    }
+    log_line("listening on 127.0.0.1:%d", DIRECT_DAEMON_PORT);
+
+    pthread_t reaper;
+    pthread_create(&reaper, NULL, reaper_thread, NULL);
+
+    while (!g_quit)
+    {
+        int c = accept(srv, NULL, NULL);
+        if (c < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            usleep(50000);
+            continue;
+        }
+        handle_client(c);
+        close(c);
+    }
+
+    close(srv);
+    pthread_join(reaper, NULL);
+
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < MAX_SESSIONS; ++i)
+        unmount_session_locked(&g_sessions[i], "daemon quit");
+    pthread_mutex_unlock(&g_lock);
+
+    log_line("=== direct-daemon stopped ===");
+    if (g_log_fd >= 0)
+        close(g_log_fd);
+    return 0;
+}
