@@ -42,7 +42,7 @@
 #define LAPY_SERVICE_PATH LOG_DIR "/lapy-service.elf"
 #define LAPY_BOOT_STAMP LOG_DIR "/lapy-service.boot"
 #define MAX_SESSIONS 8
-#define MAX_MOUNTS 48
+#define MAX_MOUNTS 96
 #define PATH_MAX_LEN 512
 
 extern int sceKernelGetAppInfo(pid_t pid, void *info);
@@ -370,10 +370,13 @@ static bool should_skip_root_file(const char *name)
         strcmp(name, "emulator.bin") == 0 ||
         strcmp(name, "lapy.elf") == 0 ||
         strcmp(name, "lapy-manifest.json") == 0 ||
+        strcmp(name, "lapy-root-daemon.elf") == 0 ||
         strcmp(name, "self-updater.elf") == 0 ||
         strcmp(name, "PS5SX2Installer.elf") == 0)
         return true;
-    if (has_suffix(name, ".log"))
+    if (has_suffix(name, ".log") ||
+        strncmp(name, "trace", 5) == 0 ||
+        strncmp(name, "webui-daemon", 12) == 0)
         return true;
     return false;
 }
@@ -547,14 +550,19 @@ static bool handle_mount(const char *title_id, const char *target_id, char *err,
             snprintf(tile_sub, sizeof(tile_sub), "%s/%s", tile_dir, name);
             snprintf(app0_sub, sizeof(app0_sub), "%s/%s", app0, name);
             (void)mkdir(tile_sub, 0777);
-            if (mount_nullfs(src_sub, app0_sub) == 0)
+            // RetroArch (PPSA99169) resolves /app0 to /data/homebrew/<tileId>
+            // after Lapy elevation, so mount its subdirs onto <tile_dir>/<subdir>.
+            // All other emulators read from sandboxed <app0>/<subdir>. Never mount
+            // both at once (overlapping nullfs mounts above+below the same vnode).
+            const char *mount_dst = (strcmp(target_id, "PPSA99169") == 0) ? tile_sub : app0_sub;
+            if (mount_nullfs(src_sub, mount_dst) == 0)
             {
-                snprintf(slot->mounts[slot->mount_count++], PATH_MAX_LEN, "%s", app0_sub);
-                log_line("  mounted %s -> %s", src_sub, app0_sub);
+                snprintf(slot->mounts[slot->mount_count++], PATH_MAX_LEN, "%s", mount_dst);
+                log_line("  mounted %s -> %s", src_sub, mount_dst);
             }
             else
             {
-                log_line("  WARN nmount(%s -> %s) errno=%d", src_sub, app0_sub, errno);
+                log_line("  WARN nmount(%s -> %s) errno=%d", src_sub, mount_dst, errno);
             }
         }
         closedir(dir);
