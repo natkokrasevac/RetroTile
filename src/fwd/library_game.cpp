@@ -6,6 +6,7 @@
 
 #include "fwd/forwarder.hpp"
 #include "fwd/eden_library.hpp"
+#include "fwd/porpoise_library.hpp"
 #include "fwd/ps2_library.hpp"
 #include "fwd/psx_library.hpp"
 #include "fwd/x360_library.hpp"
@@ -29,6 +30,8 @@ std::string library_game_name(const std::string &target, const std::string &path
     }
     case GameLibrary::ps2:
         return ps2_game_title(path);
+    case GameLibrary::porpoise:
+        return porpoise_game_title(path);
     case GameLibrary::none:
         break;
     }

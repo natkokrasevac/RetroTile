@@ -19,6 +19,7 @@
 #include "core/tween.hpp"
 #include "fwd/image.hpp"
 #include "fwd/eden_library.hpp"
+#include "fwd/porpoise_library.hpp"
 #include "fwd/ps2_library.hpp"
 #include "fwd/psswan_library.hpp"
 #include "fwd/library_game.hpp"
@@ -308,6 +309,7 @@ class EditScreen final : public Screen
         const bool eden = current_target().library == GameLibrary::eden;
         const bool ps2 = current_target().library == GameLibrary::ps2;
         const bool psswan = current_target().library == GameLibrary::psswan;
+        const bool porpoise = current_target().library == GameLibrary::porpoise;
         if (x360)
         {
             x360_install_ = find_x360_install(context.settings.forwarders_root);
@@ -319,6 +321,8 @@ class EditScreen final : public Screen
             games_ = read_ps2_library();
         else if (psswan)
             games_ = read_psswan_library();
+        else if (porpoise)
+            games_ = read_porpoise_library();
         else
             games_ = read_psx_library(psx_game_paths(), std::string(kPsxDataRoot) + "/covers");
         PickList list;
@@ -371,6 +375,21 @@ class EditScreen final : public Screen
         {
             context.push(make_file_picker_screen(
                 context, "/mnt/usb0", {".chd", ".iso", ".bin", ".cso", ".zso", ".gz"},
+                [self](const std::string &path)
+                {
+                    self->forwarder_.rom = path;
+                    if (self->forwarder_.display_name.empty())
+                        self->forwarder_.display_name =
+                            library_game_name(self->forwarder_.target, path);
+                    self->dirty_ = true;
+                }));
+            return;
+        }
+        if (current_target().library == GameLibrary::porpoise)
+        {
+            context.push(make_file_picker_screen(
+                context, "/mnt/usb0",
+                {".rvz", ".wbfs", ".gcz", ".wia", ".gcm", ".ciso", ".iso", ".dol", ".elf", ".m3u"},
                 [self](const std::string &path)
                 {
                     self->forwarder_.rom = path;

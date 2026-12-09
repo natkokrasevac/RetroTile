@@ -134,11 +134,14 @@ $(DIRECT_DAEMON_ELF): tools/direct-forwarder/daemon/main.c
 $(DIRECT_LAPY_SERVICE_ELF):
 	@printf '%s\n' '==> [direct] Building the resident Lapy wildcard service daemon'
 	@mkdir -p $(dir $@)
-	@python3 .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7/tools/build_owned_daemon.py \
+	@rm -rf /tmp/lapy-service-src && cp -a .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7 /tmp/lapy-service-src
+	@python3 -c 'from pathlib import Path; p=Path("/tmp/lapy-service-src/source/owned_root_daemon.c"); s=p.read_text(); s=s.replace("extern intptr_t kernel_get_ucred_prison(pid_t pid);\n", "extern intptr_t kernel_get_ucred_prison(pid_t pid);\nextern int sceKernelSetProcessName(const char *name);\n"); s=s.replace("#if !LAPY_ELF_HELPER\n    if (!logging_ready) return 2;", "#if LAPY_SERVICE\n    (void)sceKernelSetProcessName(\"fwd-lapy-service\");\n#endif\n#if !LAPY_ELF_HELPER && !LAPY_SERVICE\n    if (!logging_ready) return 2;"); p.write_text(s)'
+	@python3 /tmp/lapy-service-src/tools/build_owned_daemon.py \
 		--sdk "$(CURDIR)/.deps/lapy/ps5-payload-sdk-v0.42" \
 		--logging-client "$(CURDIR)/.deps/lapy/ps5log-1ae1f918" \
 		--service >/dev/null
-	@cp .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7/build/owned_root_daemon-service/lapy-root-daemon.elf $@
+	@cp /tmp/lapy-service-src/build/owned_root_daemon-service/lapy-root-daemon.elf $@
+	@rm -rf /tmp/lapy-service-src
 
 .PHONY: standard-template
 standard-template: $(RUNTIME)
@@ -231,7 +234,7 @@ test-psx-library:
 		-o build/tests/psfwd.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_psx_library.cpp \
-		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
+		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/psfwd.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_psx_library
 	@build/tests/test_psx_library
@@ -246,7 +249,7 @@ test-eden-library:
 		-o build/tests/eden-image.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_eden_library.cpp \
-		src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/x360_library.cpp \
+		src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/x360_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/eden-psfwd.o build/tests/eden-image.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_eden_library
 	@build/tests/test_eden_library

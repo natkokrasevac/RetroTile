@@ -55,7 +55,8 @@ std::vector<Target> known_targets()
          GameLibrary::eden}, // Nintendo Switch (Eden)
         {"PPSA99016", "ProsperoEden ( Mirror )", true, true, false, Feature::none, false,
          GameLibrary::eden},                    // Nintendo Switch (Eden, mirror title ID)
-        {"PPSA99764", "Porpoise", true, false}, // GameCube / Wii (RetroArch)
+        {"PPSA99764", "Porpoise", true, true, false, Feature::none, false,
+         GameLibrary::porpoise}, // GameCube / Wii (Porpoise / Dolphin)
         {"PPSA99203", "PS5SX2", true, false, false, Feature::none, false,
          GameLibrary::ps2}, // PlayStation 2 (PS5SX2 / PCSX2)
         {"PPSA50011", "PS5X360", true, false, false, Feature::none, true,
