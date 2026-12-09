@@ -593,7 +593,7 @@ BadgeStyle badge_for_target(const std::string &target)
     if (target == "PPSA99764")
         return {"GC", "gc.png", 91, 75, 154, false};
     if (target == "PPSA99002")
-        return {"STEAM", "steam.png", 23, 26, 33, true};
+        return {"STEAM", "steam.png", 23, 26, 33, false};
     return {nullptr, nullptr, 0, 0, 0, false};
 }
 

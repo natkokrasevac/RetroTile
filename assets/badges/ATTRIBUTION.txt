@@ -1,0 +1,6 @@
+Platform badge icons in this directory are derived from:
+  TheKersalMassive/ReskinPS5 (source/Icons/Filters)
+  https://github.com/TheKersalMassive/ReskinPS5
+
+Each icon was color-inverted from white-on-transparent to black-on-transparent
+and trimmed so it renders cleanly on PS5 white pill badges.
