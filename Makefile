@@ -234,7 +234,7 @@ test-psx-library:
 		-o build/tests/psfwd.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_psx_library.cpp \
-		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
+		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/crux2_library.cpp src/fwd/retroarch_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/psfwd.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_psx_library
 	@build/tests/test_psx_library
@@ -249,7 +249,7 @@ test-eden-library:
 		-o build/tests/eden-image.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_eden_library.cpp \
-		src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/x360_library.cpp \
+		src/fwd/crux2_library.cpp src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/retroarch_library.cpp src/fwd/x360_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/eden-psfwd.o build/tests/eden-image.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_eden_library
 	@build/tests/test_eden_library

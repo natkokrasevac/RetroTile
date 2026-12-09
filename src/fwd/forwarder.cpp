@@ -59,6 +59,10 @@ std::vector<Target> known_targets()
          GameLibrary::porpoise}, // GameCube / Wii (Porpoise / Dolphin)
         {"PPSA99203", "PS5SX2", true, false, false, Feature::none, false,
          GameLibrary::ps2}, // PlayStation 2 (PS5SX2 / PCSX2)
+        {"PPSA99249", "Crux2", true, true, false, Feature::none, false,
+         GameLibrary::crux2}, // PlayStation 2 (Crux2 / PCSX2)
+        {"PPSA99169", "RetroArch", true, true, false, Feature::none, false,
+         GameLibrary::retroarch}, // Multi-system (RetroArch)
         {"PPSA50011", "PS5X360", true, false, false, Feature::none, true,
          GameLibrary::x360}, // Xbox 360
         {"PPSA98510", "SwanStationPS5", true, true, false, Feature::none, false,

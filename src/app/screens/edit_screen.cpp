@@ -18,12 +18,14 @@
 #include "audio/at9.hpp"
 #include "core/tween.hpp"
 #include "fwd/image.hpp"
+#include "fwd/crux2_library.hpp"
 #include "fwd/eden_library.hpp"
 #include "fwd/porpoise_library.hpp"
 #include "fwd/ps2_library.hpp"
 #include "fwd/psswan_library.hpp"
 #include "fwd/library_game.hpp"
 #include "fwd/psx_library.hpp"
+#include "fwd/retroarch_library.hpp"
 #include "fwd/rom_name.hpp"
 #include "fwd/store.hpp"
 #include "fwd/stream_catalog.hpp"
@@ -85,6 +87,7 @@ enum Row
     RowTargetId,
     RowTitleId,
     RowRom,
+    RowCore,
     RowPc,
     RowApp,
     RowExit,
@@ -301,6 +304,101 @@ class EditScreen final : public Screen
                                        : std::vector<unsigned char>();
     }
 
+    std::string selected_retroarch_core() const
+    {
+        for (const Argument &arg : forwarder_.extra_args)
+            if (arg.key == "--core" && !arg.value.empty())
+                return arg.value;
+        return {};
+    }
+
+    void set_retroarch_core(const std::string &core_path)
+    {
+        auto &args = forwarder_.extra_args;
+        args.erase(std::remove_if(args.begin(), args.end(),
+                                  [](const Argument &a) { return a.key == "--core"; }),
+                   args.end());
+        if (!core_path.empty())
+            args.push_back({"--core", core_path});
+        dirty_ = true;
+    }
+
+    static bool core_matches_rom(const RetroArchCore &core, const std::string &rom_ext)
+    {
+        if (rom_ext.empty() || core.extensions.empty())
+            return false;
+        std::size_t start = 0;
+        while (start <= core.extensions.size())
+        {
+            const std::size_t bar = core.extensions.find('|', start);
+            const std::string_view token =
+                bar == std::string::npos
+                    ? std::string_view(core.extensions).substr(start)
+                    : std::string_view(core.extensions).substr(start, bar - start);
+            if (token == rom_ext)
+                return true;
+            if (bar == std::string::npos)
+                break;
+            start = bar + 1;
+        }
+        return false;
+    }
+
+    void open_core_list(Context &context)
+    {
+        cores_ = read_retroarch_cores();
+        std::string rom_ext;
+        const std::size_t dot = forwarder_.rom.find_last_of('.');
+        const std::size_t slash = forwarder_.rom.find_last_of('/');
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+        {
+            rom_ext = forwarder_.rom.substr(dot + 1);
+            for (char &c : rom_ext)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (!rom_ext.empty())
+        {
+            std::stable_sort(cores_.begin(), cores_.end(),
+                             [&](const RetroArchCore &a, const RetroArchCore &b)
+                             {
+                                 return core_matches_rom(a, rom_ext) &&
+                                        !core_matches_rom(b, rom_ext);
+                             });
+        }
+
+        PickList list;
+        list.heading = "Pick a RetroArch core";
+        list.caption = std::to_string(cores_.size()) +
+                       (cores_.size() == 1 ? " core" : " cores") + " installed in RetroArch";
+        list.no_art = "";
+        {
+            PickItem auto_item;
+            auto_item.title = "Auto (let RetroArch detect)";
+            auto_item.subtitle = "Uses RetroArch's playlist or unique extension match";
+            list.items.push_back(std::move(auto_item));
+        }
+        for (const RetroArchCore &core : cores_)
+        {
+            PickItem item;
+            item.title = core.name;
+            if (!rom_ext.empty() && core_matches_rom(core, rom_ext))
+                item.value = "Matches ." + rom_ext;
+            item.subtitle = core.extensions;
+            list.items.push_back(std::move(item));
+        }
+
+        EditScreen *self = this;
+        context.push(make_list_picker_screen(
+            context, std::move(list),
+            [self](int index)
+            {
+                if (index == 0)
+                    self->set_retroarch_core({});
+                else if (index > 0 && static_cast<std::size_t>(index - 1) < self->cores_.size())
+                    self->set_retroarch_core(self->cores_[static_cast<std::size_t>(index - 1)].path);
+            }));
+    }
+
     // The emulator's games, where it looks for them (fwd/x360_library.hpp,
     // fwd/psx_library.hpp).
     void open_game_list(Context &context)
@@ -310,6 +408,8 @@ class EditScreen final : public Screen
         const bool ps2 = current_target().library == GameLibrary::ps2;
         const bool psswan = current_target().library == GameLibrary::psswan;
         const bool porpoise = current_target().library == GameLibrary::porpoise;
+        const bool crux2 = current_target().library == GameLibrary::crux2;
+        const bool retroarch = current_target().library == GameLibrary::retroarch;
         if (x360)
         {
             x360_install_ = find_x360_install(context.settings.forwarders_root);
@@ -323,6 +423,10 @@ class EditScreen final : public Screen
             games_ = read_psswan_library();
         else if (porpoise)
             games_ = read_porpoise_library();
+        else if (crux2)
+            games_ = read_crux2_library();
+        else if (retroarch)
+            games_ = read_retroarch_library();
         else
             games_ = read_psx_library(psx_game_paths(), std::string(kPsxDataRoot) + "/covers");
         PickList list;
@@ -371,10 +475,25 @@ class EditScreen final : public Screen
                                                  { self->pick_game(eden_game_from_file(path)); }));
             return;
         }
-        if (current_target().library == GameLibrary::ps2)
+        if (current_target().library == GameLibrary::ps2 ||
+            current_target().library == GameLibrary::crux2)
         {
             context.push(make_file_picker_screen(
-                context, "/mnt/usb0", {".chd", ".iso", ".bin", ".cso", ".zso", ".gz"},
+                context, "/mnt/usb0", {".chd", ".iso", ".bin", ".cso", ".zso", ".gz", ".elf"},
+                [self](const std::string &path)
+                {
+                    self->forwarder_.rom = path;
+                    if (self->forwarder_.display_name.empty())
+                        self->forwarder_.display_name =
+                            library_game_name(self->forwarder_.target, path);
+                    self->dirty_ = true;
+                }));
+            return;
+        }
+        if (current_target().library == GameLibrary::retroarch)
+        {
+            context.push(make_file_picker_screen(
+                context, "/mnt/usb0", {},
                 [self](const std::string &path)
                 {
                     self->forwarder_.rom = path;
@@ -506,6 +625,12 @@ class EditScreen final : public Screen
             hui::ui::FormRow &app = form_.add_action(RowApp, "App on that PC");
             app.text = forwarder_.app.empty() ? "(required)" : forwarder_.app;
             app.chevron = selected_pc() != nullptr && !selected_pc()->apps.empty();
+        }
+        if (current_target().library == GameLibrary::retroarch)
+        {
+            const std::string core = selected_retroarch_core();
+            form_.add_action(RowCore, "Core").text =
+                core.empty() ? "Auto (detect)" : retroarch_core_display_name(core);
         }
         if (current_target().exit_after_game)
             form_.add_toggle(RowExit, stream ? "Exit after the stream" : "Exit after quitting game",
@@ -740,6 +865,9 @@ class EditScreen final : public Screen
                 }));
             break;
         }
+        case RowCore:
+            open_core_list(context);
+            break;
         case RowIcon:
         {
             EditScreen *self = this;
@@ -1326,6 +1454,7 @@ class EditScreen final : public Screen
     // The emulator's games, while its list is open (fwd/x360_library.hpp).
     std::string x360_install_;
     std::vector<LibraryGame> games_;
+    std::vector<RetroArchCore> cores_;
     bool choose_game_file_ = false; // open the file picker on the next frame
     bool background_dirty_ = false; // a new background was picked
     bool music_dirty_ = false;      // new music was picked or converted

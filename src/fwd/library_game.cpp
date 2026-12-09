@@ -5,10 +5,12 @@
 #include "fwd/library_game.hpp"
 
 #include "fwd/forwarder.hpp"
+#include "fwd/crux2_library.hpp"
 #include "fwd/eden_library.hpp"
 #include "fwd/porpoise_library.hpp"
 #include "fwd/ps2_library.hpp"
 #include "fwd/psx_library.hpp"
+#include "fwd/retroarch_library.hpp"
 #include "fwd/x360_library.hpp"
 
 namespace fwd
@@ -29,9 +31,12 @@ std::string library_game_name(const std::string &target, const std::string &path
         return psx_game_title(slash == std::string::npos ? path : path.substr(slash + 1));
     }
     case GameLibrary::ps2:
+    case GameLibrary::crux2:
         return ps2_game_title(path);
     case GameLibrary::porpoise:
         return porpoise_game_title(path);
+    case GameLibrary::retroarch:
+        return retroarch_game_title(path);
     case GameLibrary::none:
         break;
     }

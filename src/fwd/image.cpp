@@ -584,7 +584,7 @@ BadgeStyle badge_for_target(const std::string &target)
 {
     if (target == "PPSA99248" || target == "PPSA98510")
         return {"PS1", "ps1.png", 28, 32, 42, false};
-    if (target == "PPSA99203")
+    if (target == "PPSA99203" || target == "PPSA99249")
         return {"PS2", "ps2.png", 0, 55, 145, false};
     if (target == "PPSA99008" || target == "PPSA99016")
         return {"SWITCH", "switch.png", 220, 16, 26, false};
