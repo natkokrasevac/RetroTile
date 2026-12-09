@@ -238,14 +238,6 @@ int main(void)
     if (!psfwd_read("/app0", &config))
         fail("forwarder.json missing or invalid");
 
-    const char *argv[PSFWD_MAX_ARGS + 1];
-    int n = config.argc;
-    if (n > PSFWD_MAX_ARGS)
-        n = PSFWD_MAX_ARGS;
-    for (int i = 0; i < n; ++i)
-        argv[i] = config.argv[i];
-    argv[n] = NULL;
-
     const char *exec_path = "/app0/emulator.bin";
     if (!file_readable(exec_path))
     {
@@ -267,11 +259,24 @@ int main(void)
         exec_path = "/app0/emu/eboot.bin";
     }
 
-    log_line("LoadExec %s argc=%d", exec_path, n);
+    // sceSystemServiceLoadExec passes argv[0] directly as the child's argv[0]
+    // (unlike sceSystemServiceLaunchApp, which prepends the executable name).
+    // Prepend exec_path as argv[0] so emulators that parse from argv[1]
+    // (such as SwanStationPS5 and PS5X360) see every forwarder argument.
+    const char *argv[PSFWD_MAX_ARGS + 2];
+    int n = config.argc;
+    if (n > PSFWD_MAX_ARGS)
+        n = PSFWD_MAX_ARGS;
+    argv[0] = exec_path;
     for (int i = 0; i < n; ++i)
+        argv[i + 1] = config.argv[i];
+    argv[n + 1] = NULL;
+
+    log_line("LoadExec %s argc=%d", exec_path, n + 1);
+    for (int i = 0; i <= n; ++i)
         log_line("  argv[%d] = %s", i, argv[i]);
 
-    const int rc = sceSystemServiceLoadExec(exec_path, n > 0 ? argv : NULL);
+    const int rc = sceSystemServiceLoadExec(exec_path, argv);
     char msg[160];
     (void)snprintf(msg, sizeof(msg), "LoadExec %s failed rc=0x%08X", exec_path, (unsigned)rc);
     fail(msg);
