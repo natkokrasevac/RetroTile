@@ -135,7 +135,7 @@ $(DIRECT_LAPY_SERVICE_ELF):
 	@printf '%s\n' '==> [direct] Building the resident Lapy wildcard service daemon'
 	@mkdir -p $(dir $@)
 	@rm -rf /tmp/lapy-service-src && cp -a .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7 /tmp/lapy-service-src
-	@python3 -c 'from pathlib import Path; p=Path("/tmp/lapy-service-src/source/owned_root_daemon.c"); s=p.read_text(); s=s.replace("extern intptr_t kernel_get_ucred_prison(pid_t pid);\n", "extern intptr_t kernel_get_ucred_prison(pid_t pid);\nextern int sceKernelSetProcessName(const char *name);\n"); s=s.replace("#if !LAPY_ELF_HELPER\n    if (!logging_ready) return 2;", "#if LAPY_SERVICE\n    (void)sceKernelSetProcessName(\"fwd-lapy-service\");\n#endif\n#if !LAPY_ELF_HELPER && !LAPY_SERVICE\n    if (!logging_ready) return 2;"); p.write_text(s)'
+	@python3 -c 'from pathlib import Path; p=Path("/tmp/lapy-service-src/source/owned_root_daemon.c"); s=p.read_text(); s=s.replace("extern intptr_t kernel_get_ucred_prison(pid_t pid);\n", "extern intptr_t kernel_get_ucred_prison(pid_t pid);\nextern int sceKernelSetProcessName(const char *name);\n"); s=s.replace("#if !LAPY_ELF_HELPER\n    if (!logging_ready) return 2;", "#if LAPY_SERVICE\n    (void)sceKernelSetProcessName(\"fwd-lapy-service\");\n#endif\n#if !LAPY_ELF_HELPER && !LAPY_SERVICE\n    if (!logging_ready) return 2;"); s=s.replace("if (error == EBUSY || error == ESRCH) {\n            error = 0;\n            continue;\n        }\n        if (error) goto done;", "if (error) {\n            error = 0;\n            continue;\n        }"); p.write_text(s)'
 	@python3 /tmp/lapy-service-src/tools/build_owned_daemon.py \
 		--sdk "$(CURDIR)/.deps/lapy/ps5-payload-sdk-v0.42" \
 		--logging-client "$(CURDIR)/.deps/lapy/ps5log-1ae1f918" \

@@ -25,7 +25,7 @@ constexpr char result_path[] = "/download0/lapy_owned_result";
 // ArkSama's daemon polls for this every 250 ms and deletes it when done.
 constexpr char daemon_request_path[] = "/download0/etahen_jailbreak";
 constexpr unsigned daemon_polls = 30;
-constexpr unsigned resident_polls = 30;
+constexpr unsigned resident_polls = 60;
 constexpr unsigned cancellation_grace_polls = 20;
 constexpr useconds_t poll_interval_us = 50000;
 const char *selected_path = "none";
