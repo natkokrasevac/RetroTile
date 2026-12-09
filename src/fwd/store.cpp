@@ -660,9 +660,50 @@ std::vector<Forwarder> scan_forwarders(const std::string &root)
     return forwarders;
 }
 
-int upgrade_forwarders(const std::string &root, const std::string &template_root)
+int upgrade_forwarders(const std::string &root, const std::string &template_root,
+                       const std::string &direct_template_root)
 {
-    return psfwd_upgrade(root.c_str(), template_root.c_str());
+    // Remember which tiles are Direct Launch before psfwd_upgrade runs so we
+    // never leave them downgraded to the Standard Forwarder eboot.bin.
+    std::vector<std::string> direct_tiles;
+    if (DIR *dir = ::opendir(root.c_str()))
+    {
+        struct dirent *entry = nullptr;
+        while ((entry = ::readdir(dir)) != nullptr)
+        {
+            const std::string name = entry->d_name;
+            if (name == "." || name == "..")
+                continue;
+            const std::string tile = root + "/" + name;
+            if (is_file(tile + "/forwarder.json") &&
+                (is_file(tile + "/direct-daemon.elf") || is_file(tile + "/emulator.bin") ||
+                 is_dir(tile + "/emu")))
+                direct_tiles.push_back(tile);
+        }
+        ::closedir(dir);
+    }
+
+    int upgraded = psfwd_upgrade(root.c_str(), template_root.c_str());
+
+    if (!direct_tiles.empty() && !direct_template_root.empty())
+    {
+        const std::string direct_eboot = direct_template_root + "/eboot.bin";
+        const std::string direct_daemon = direct_template_root + "/direct-daemon.elf";
+        const std::string lapy_service = direct_template_root + "/lapy-service.elf";
+        if (is_file(lapy_service))
+        {
+            (void)::mkdir("/data/forwarder-manager", 0777);
+            (void)copy_file_mode(lapy_service, "/data/forwarder-manager/lapy-service.elf", 0777);
+        }
+        for (const std::string &tile : direct_tiles)
+        {
+            if (is_file(direct_eboot))
+                (void)copy_file_mode(direct_eboot, tile + "/eboot.bin", 0777);
+            if (is_file(direct_daemon) && is_file(tile + "/direct-daemon.elf"))
+                (void)copy_file_mode(direct_daemon, tile + "/direct-daemon.elf", 0777);
+        }
+    }
+    return upgraded;
 }
 
 WriteResult write_forwarder(const std::string &root, const std::string &template_root,

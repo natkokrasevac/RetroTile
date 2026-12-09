@@ -56,6 +56,7 @@ bool remove_forwarder(const std::string &root, const std::string &title_id);
 // (eboot.bin), so tiles made with an older one, or with the website's, can
 // start the launcher themselves. Only folders with a forwarder.json whose
 // eboot.bin is a forwarder program are touched. Returns how many changed.
-int upgrade_forwarders(const std::string &root, const std::string &template_root);
+int upgrade_forwarders(const std::string &root, const std::string &template_root,
+                       const std::string &direct_template_root = {});
 
 } // namespace fwd

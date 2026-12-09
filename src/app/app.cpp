@@ -73,7 +73,8 @@ App::App(const hui::ui::Fonts &fonts, hui::gfx::Renderer &renderer, std::string 
     {
         // Tiles made before the forwarder could start the launcher itself.
         const int upgraded =
-            upgrade_forwarders(context_->settings.forwarders_root, context_->app_template_root);
+            upgrade_forwarders(context_->settings.forwarders_root, context_->app_template_root,
+                               context_->direct_template_root);
         hui::sys::log("[FWD] forwarders upgraded: %d", upgraded);
     }
     // One fixed dark theme for the whole app (the Aurora design language);
