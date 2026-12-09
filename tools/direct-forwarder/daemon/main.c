@@ -46,6 +46,7 @@
 #define PATH_MAX_LEN 512
 
 extern int sceKernelGetAppInfo(pid_t pid, void *info);
+extern int sceKernelSetProcessName(const char *name);
 
 typedef struct
 {
@@ -354,8 +355,108 @@ static void *reaper_thread(void *arg)
     return NULL;
 }
 
+static bool has_suffix(const char *s, const char *suffix)
+{
+    size_t slen = strlen(s);
+    size_t suflen = strlen(suffix);
+    return slen >= suflen && strcmp(s + slen - suflen, suffix) == 0;
+}
+
+static bool should_skip_root_file(const char *name)
+{
+    if (strcmp(name, "eboot.bin") == 0 ||
+        strcmp(name, "forwarder.json") == 0 ||
+        strcmp(name, "direct-daemon.elf") == 0 ||
+        strcmp(name, "emulator.bin") == 0 ||
+        strcmp(name, "lapy.elf") == 0 ||
+        strcmp(name, "lapy-manifest.json") == 0 ||
+        strcmp(name, "self-updater.elf") == 0 ||
+        strcmp(name, "PS5SX2Installer.elf") == 0)
+        return true;
+    if (has_suffix(name, ".log"))
+        return true;
+    return false;
+}
+
+static bool copy_file_bytes(const char *src, const char *dst)
+{
+    int in_fd = open(src, O_RDONLY);
+    if (in_fd < 0)
+        return false;
+    int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (out_fd < 0)
+    {
+        close(in_fd);
+        return false;
+    }
+    unsigned char buf[32768];
+    bool ok = true;
+    for (;;)
+    {
+        ssize_t n = read(in_fd, buf, sizeof(buf));
+        if (n < 0)
+        {
+            ok = false;
+            break;
+        }
+        if (n == 0)
+            break;
+        ssize_t off = 0;
+        while (off < n)
+        {
+            ssize_t w = write(out_fd, buf + off, (size_t)(n - off));
+            if (w <= 0)
+            {
+                ok = false;
+                break;
+            }
+            off += w;
+        }
+        if (!ok)
+            break;
+    }
+    close(out_fd);
+    close(in_fd);
+    return ok;
+}
+
+static void sync_target_root_files(const char *target_dir, const char *tile_dir)
+{
+    DIR *dir = opendir(target_dir);
+    if (!dir)
+        return;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL)
+    {
+        const char *name = ent->d_name;
+        if (name[0] == '.' || should_skip_root_file(name))
+            continue;
+        char src_path[PATH_MAX_LEN + 64];
+        snprintf(src_path, sizeof(src_path), "%s/%s", target_dir, name);
+        struct stat src_st;
+        if (stat(src_path, &src_st) != 0 || !S_ISREG(src_st.st_mode))
+            continue;
+        if (src_st.st_size > (4 * 1024 * 1024))
+            continue;
+        char dst_path[PATH_MAX_LEN + 64];
+        snprintf(dst_path, sizeof(dst_path), "%s/%s", tile_dir, name);
+        struct stat dst_st;
+        if (stat(dst_path, &dst_st) == 0 && S_ISREG(dst_st.st_mode) &&
+            dst_st.st_size == src_st.st_size && dst_st.st_mtime >= src_st.st_mtime)
+            continue;
+        if (copy_file_bytes(src_path, dst_path))
+            log_line("  synced root file %s (%lld bytes)", name, (long long)src_st.st_size);
+        else
+            log_line("  WARN copy root file %s failed errno=%d", name, errno);
+    }
+    closedir(dir);
+}
+
+static void ensure_lapy_service_once_per_boot(void);
+
 static bool handle_mount(const char *title_id, const char *target_id, char *err, size_t err_size)
 {
+    ensure_lapy_service_once_per_boot();
     char target_dir[PATH_MAX_LEN];
     char tile_dir[PATH_MAX_LEN];
     char app0[PATH_MAX_LEN];
@@ -458,6 +559,11 @@ static bool handle_mount(const char *title_id, const char *target_id, char *err,
         }
         closedir(dir);
     }
+
+    // 3. Sync small helper/config files from <target_dir> root (e.g. lapy.elf,
+    // lapy-manifest.json, sandbox-elevator.elf, *.cfg) into <tile_dir> so they
+    // are visible at /app0/<name> inside the sandbox.
+    sync_target_root_files(target_dir, tile_dir);
 
     pthread_mutex_unlock(&g_lock);
     return true;
@@ -638,6 +744,7 @@ static void stop_existing_daemon(void)
 
 int main(void)
 {
+    (void)sceKernelSetProcessName("fwd-direct-daemon");
     (void)mkdir(LOG_DIR, 0777);
     g_log_fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0666);
     log_line("=== direct-daemon starting (pid=%d) ===", (int)getpid());
