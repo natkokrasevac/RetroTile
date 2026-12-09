@@ -379,7 +379,14 @@ const char *badge_file_for_target(const std::string &target)
         return "x360.png";
     if (target == "PPSA99764")
         return "gc.png";
+    if (target == "PPSA99002")
+        return "steam.png";
     return nullptr;
+}
+
+bool badge_uses_dark_pill(const char *badge)
+{
+    return badge != nullptr && std::strcmp(badge, "steam.png") == 0;
 }
 
 void update_zhithemes_badge(const std::string &title_id, const std::string &target,
@@ -412,6 +419,15 @@ void update_zhithemes_badge(const std::string &title_id, const std::string &targ
             map = std::move(parsed);
     }
     map.set(title_id, json::Value(badge));
+    if (badge_uses_dark_pill(badge))
+    {
+        json::Value styles = json::Value::object();
+        if (const json::Value *existing = map.find("_styles");
+            existing != nullptr && existing->is_object())
+            styles = *existing;
+        styles.set(badge, json::Value("dark"));
+        map.set("_styles", std::move(styles));
+    }
     (void)write_all_text(path, map.dump(2) + "\n");
 }
 

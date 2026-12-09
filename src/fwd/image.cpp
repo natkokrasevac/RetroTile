@@ -577,21 +577,24 @@ struct BadgeStyle
     const char *label;
     const char *file;
     unsigned char r, g, b;
+    bool dark_pill = false;
 };
 
 BadgeStyle badge_for_target(const std::string &target)
 {
     if (target == "PPSA99248" || target == "PPSA98510")
-        return {"PS1", "ps1.png", 28, 32, 42};
+        return {"PS1", "ps1.png", 28, 32, 42, false};
     if (target == "PPSA99203")
-        return {"PS2", "ps2.png", 0, 55, 145};
+        return {"PS2", "ps2.png", 0, 55, 145, false};
     if (target == "PPSA99008" || target == "PPSA99016")
-        return {"SWITCH", "switch.png", 220, 16, 26};
+        return {"SWITCH", "switch.png", 220, 16, 26, false};
     if (target == "PPSA50011")
-        return {"X360", "x360.png", 16, 124, 16};
+        return {"X360", "x360.png", 16, 124, 16, false};
     if (target == "PPSA99764")
-        return {"GC", "gc.png", 91, 75, 154};
-    return {nullptr, nullptr, 0, 0, 0};
+        return {"GC", "gc.png", 91, 75, 154, false};
+    if (target == "PPSA99002")
+        return {"STEAM", "steam.png", 23, 26, 33, true};
+    return {nullptr, nullptr, 0, 0, 0, false};
 }
 
 bool read_file_bytes(const std::string &path, std::vector<unsigned char> &out)
@@ -909,7 +912,22 @@ std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned c
                         if (d_box < 1.2f)
                         {
                             const float fill_a = std::clamp(0.5f - d_box, 0.0f, 1.0f) * 0.96f;
-                            blend_over(dst, 255.0f, 255.0f, 255.0f, fill_a);
+                            if (style.dark_pill)
+                            {
+                                blend_over(dst, 18.0f, 20.0f, 26.0f, fill_a);
+                                const float border = 2.0f * scale;
+                                if (d_box > -border)
+                                {
+                                    const float rim_a =
+                                        std::clamp(0.5f - d_box, 0.0f, 1.0f) *
+                                        std::clamp(d_box + border, 0.0f, 1.0f) * 0.45f;
+                                    blend_over(dst, 255.0f, 255.0f, 255.0f, rim_a);
+                                }
+                            }
+                            else
+                            {
+                                blend_over(dst, 255.0f, 255.0f, 255.0f, fill_a);
+                            }
                         }
                     }
                 }
