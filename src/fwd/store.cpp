@@ -24,7 +24,12 @@
 #include <vector>
 
 #if defined(__PROSPERO__) || defined(__ORBIS__)
-extern "C" int sceKernelDlsym(int handle, const char *symbol, void **addr);
+extern "C"
+{
+    int sceKernelLoadStartModule(const char *path, std::size_t args, const void *argp,
+                                 std::uint32_t flags, const void *opt, int *res);
+    int sceKernelDlsym(int handle, const char *symbol, void **addr);
+}
 #endif
 
 namespace fwd
@@ -371,7 +376,7 @@ const char *badge_file_for_target(const std::string &target)
 {
     if (target == "PPSA99248" || target == "PPSA98510")
         return "ps1.png";
-    if (target == "PPSA99203")
+    if (target == "PPSA99203" || target == "PPSA99249")
         return "ps2.png";
     if (target == "PPSA99008" || target == "PPSA99016")
         return "switch.png";
@@ -757,8 +762,46 @@ WriteResult write_forwarder(const std::string &root, const std::string &template
     return {true, {}};
 }
 
+void uninstall_ps5_title(const std::string &title_id)
+{
+#if defined(__PROSPERO__) || defined(__ORBIS__)
+    using InitFn = int (*)();
+    using UninstallFn = int (*)(const char *);
+    static int mod = -1;
+    static InitFn init_fn = nullptr;
+    static UninstallFn uninstall_fn = nullptr;
+    static bool initialized = false;
+    if (mod < 0)
+    {
+        mod = sceKernelLoadStartModule("/system/common/lib/libSceAppInstUtil.sprx", 0, nullptr, 0,
+                                       nullptr, nullptr);
+        if (mod >= 0)
+        {
+            void *p1 = nullptr;
+            void *p2 = nullptr;
+            if (sceKernelDlsym(mod, "sceAppInstUtilInitialize", &p1) == 0)
+                init_fn = reinterpret_cast<InitFn>(p1);
+            if (sceKernelDlsym(mod, "sceAppInstUtilAppUnInstall", &p2) == 0)
+                uninstall_fn = reinterpret_cast<UninstallFn>(p2);
+        }
+    }
+    if (!initialized && init_fn != nullptr)
+    {
+        (void)init_fn();
+        initialized = true;
+    }
+    if (uninstall_fn != nullptr)
+        (void)uninstall_fn(title_id.c_str());
+#else
+    (void)title_id;
+#endif
+}
+
 bool remove_forwarder(const std::string &root, const std::string &title_id)
 {
+    // Unregister from the PS5 home screen / app.db before deleting the folder
+    // on disk (same API ProsperoStore uses) so no ghost tile stays behind.
+    uninstall_ps5_title(title_id);
     const bool ok = psfwd_remove(root.c_str(), title_id.c_str()) != 0;
     if (ok)
         remove_zhithemes_badge(title_id);
