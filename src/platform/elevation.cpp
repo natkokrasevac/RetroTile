@@ -24,7 +24,7 @@ constexpr char request_path[] = "/download0/elevate_proc";
 constexpr char result_path[] = "/download0/lapy_owned_result";
 // ArkSama's daemon polls for this every 250 ms and deletes it when done.
 constexpr char daemon_request_path[] = "/download0/etahen_jailbreak";
-constexpr unsigned daemon_polls = 30;
+constexpr unsigned daemon_polls = 8;
 constexpr unsigned resident_polls = 60;
 constexpr unsigned cancellation_grace_polls = 20;
 constexpr useconds_t poll_interval_us = 50000;
@@ -400,6 +400,27 @@ elevation::Status elevation::request(Capability capability, const char *helper_p
     if (open_error == 0)
         return Status::apply_failed;
 
+    // Prefer the bundled exact-title one-shot helper over TCP to elfldr:9021.
+    // It performs a deterministic synchronous handshake with no file polling
+    // or races against resident services.
+    const Status helper = run_helper(helper_path, message);
+    if (helper == Status::ok)
+    {
+        selected_path = "helper";
+        bool proof_failed = false;
+        return wait_for_data(pid, cancellation_grace_polls, open_error, proof_failed) ? Status::ok
+               : proof_failed ? Status::apply_failed
+                              : Status::timeout;
+    }
+    if (helper != Status::transport_error && helper != Status::unavailable &&
+        helper != Status::target_mismatch)
+    {
+        selected_path = "helper";
+        return helper;
+    }
+
+    // Fallback when elfldr:9021 or /app0/lapy.elf is unavailable: try a
+    // resident ArkSama daemon, then a cooperative resident Lapy service.
     const ResidentResult daemon = try_daemon(pid);
     if (!daemon.allow_helper)
     {
@@ -408,20 +429,8 @@ elevation::Status elevation::request(Capability capability, const char *helper_p
     }
 
     const ResidentResult resident = try_resident(pid);
-    if (!resident.allow_helper)
-    {
-        selected_path = "resident";
-        return resident.status;
-    }
-    selected_path = "helper";
-    const Status helper = run_helper(helper_path, message);
-    if (helper != Status::ok)
-        return helper;
-
-    bool proof_failed = false;
-    return wait_for_data(pid, cancellation_grace_polls, open_error, proof_failed) ? Status::ok
-           : proof_failed ? Status::apply_failed
-                          : Status::timeout;
+    selected_path = "resident";
+    return resident.status;
 }
 
 const char *elevation::path() noexcept

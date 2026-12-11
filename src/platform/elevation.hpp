@@ -6,15 +6,15 @@
 // written, with Lapy (https://github.com/ArkSama/PS5-Lapy-JB-Daemon). In order:
 //
 //   1. /data is already fully usable: nothing to do.
-//   2. A resident ArkSama daemon: it serves etaHEN's jailbreak-on-demand file,
-//      /download0/etahen_jailbreak = {"PID":"<pid>"}, and deletes it when done.
-//   3. A cooperative resident Lapy service (/download0/elevate_proc).
-//   4. The exact-title one-shot helper bundled with the app (/app0/lapy.elf,
+//   2. The exact-title one-shot helper bundled with the app (/app0/lapy.elf,
 //      built from mpereiraesaa's Lapy fork by APP_LAPY_HELPER=1), streamed to
-//      the local ELF loader on port 9021.
+//      the local ELF loader on port 9021 (synchronous TCP handshake, no file
+//      polling or races with resident services).
+//   3. A resident ArkSama daemon: it serves etaHEN's jailbreak-on-demand file,
+//      /download0/etahen_jailbreak = {"PID":"<pid>"}, and deletes it when done.
+//   4. A cooperative resident Lapy service (/download0/elevate_proc).
 //
-// Once a resident service claims a request, no helper is started for that
-// launch. Only a real /data write/read/list proof returns ok.
+// Only a real /data write/read/list proof returns ok.
 #pragma once
 
 #include <cstdint>

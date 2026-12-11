@@ -234,7 +234,7 @@ extern "C"
 
     int sceNetConnect(int, const void *, std::uint32_t)
     {
-        return 0;
+        return test::state.replies.empty() ? -1 : 0;
     }
 
     int sceNetSetsockopt(int, int, int, const void *, std::uint32_t)
@@ -273,36 +273,35 @@ int main()
     assert(std::strcmp(elevation::path(), "existing") == 0);
     assert(test::state.daemon_request.empty() && test::state.socket_calls == 0);
 
-    // A resident ArkSama daemon takes the request and lifts the app.
+    // Bundled one-shot helper runs first over TCP without touching daemon files.
+    test::reset();
+    test::helper_replies();
+    assert(elevation::request(Capability::filesystem) == Status::ok);
+    assert(std::strcmp(elevation::path(), "helper") == 0);
+    assert(test::state.socket_calls == 1 && test::state.daemon_request.empty());
+
+    // When elfldr:9021 is unreachable, falls back to a resident ArkSama daemon.
     test::reset();
     test::state.daemon_claims = true;
     test::state.data_after_claim = true;
     assert(elevation::request(Capability::filesystem) == Status::ok);
     assert(std::strcmp(elevation::path(), "daemon") == 0);
     assert(test::state.daemon_request == "{\"PID\":\"4242\"}");
-    assert(test::state.socket_calls == 0);
+    assert(test::state.socket_calls == 1);
 
-    // No daemon, and the sandbox refuses stat() on the request file (seen on
-    // the console): that is not a claim. The bundled helper does the work.
+    // Helper unavailable, no daemon, and the sandbox refuses stat() on the
+    // request file: not a claim, falls through to resident Lapy service.
     test::reset();
     test::state.stat_errno = EPERM;
-    test::helper_replies();
-    assert(elevation::request(Capability::filesystem) == Status::ok);
-    assert(std::strcmp(elevation::path(), "helper") == 0);
+    assert(elevation::request(Capability::filesystem) == Status::timeout);
+    assert(std::strcmp(elevation::path(), "resident") == 0);
     assert(test::state.socket_calls == 1 && !test::state.daemon_file);
 
-    // No daemon at all: the helper runs, and the request file is cleaned up.
-    test::reset();
-    test::helper_replies();
-    assert(elevation::request(Capability::filesystem) == Status::ok);
-    assert(std::strcmp(elevation::path(), "helper") == 0);
-    assert(test::state.socket_calls == 1 && !test::state.daemon_file);
-
-    // The daemon takes the request but /data stays shut: never a second
-    // elevation attempt for this launch.
+    // Helper unavailable, daemon takes the request but /data stays shut:
+    // returns denied without falling through to resident.
     test::reset();
     test::state.daemon_claims = true;
     assert(elevation::request(Capability::filesystem) == Status::denied);
     assert(std::strcmp(elevation::path(), "daemon") == 0);
-    assert(test::state.socket_calls == 0);
+    assert(test::state.socket_calls == 1);
 }
