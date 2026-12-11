@@ -11,6 +11,7 @@
 #include "fwd/ps2_library.hpp"
 #include "fwd/psx_library.hpp"
 #include "fwd/retroarch_library.hpp"
+#include "fwd/rom_library.hpp"
 #include "fwd/x360_library.hpp"
 
 namespace fwd
@@ -37,6 +38,16 @@ std::string library_game_name(const std::string &target, const std::string &path
         return porpoise_game_title(path);
     case GameLibrary::retroarch:
         return retroarch_game_title(path);
+    case GameLibrary::flycast:
+    case GameLibrary::ymirstation:
+    case GameLibrary::cyclestation:
+    case GameLibrary::turbostation:
+    case GameLibrary::snes9x:
+    case GameLibrary::genplus:
+    case GameLibrary::fbneo:
+    case GameLibrary::beetlepce:
+    case GameLibrary::stella:
+        return rom_library_title(path);
     case GameLibrary::none:
         break;
     }

@@ -6,6 +6,8 @@
 
 #include "psfwd.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <dirent.h>
@@ -69,6 +71,24 @@ std::vector<Target> known_targets()
          GameLibrary::psx}, // PlayStation (SwanStationPS5)
         {"PPSA99248", "PSSwanStation", true, true, false, Feature::none, false,
          GameLibrary::psswan}, // PlayStation (Press5elect/PSSwanStation)
+        {"PPSA99247", "PSFlyCast", true, true, false, Feature::none, false,
+         GameLibrary::flycast}, // Dreamcast / NAOMI / Atomiswave (Press5elect)
+        {"PPSA98642", "YmirStation", true, true, false, Feature::none, false,
+         GameLibrary::ymirstation}, // Sega Saturn (JJBurtenshaw)
+        {"PPSA98646", "CycleStation", true, true, false, Feature::none, false,
+         GameLibrary::cyclestation}, // SNES / Super Famicom (JJBurtenshaw)
+        {"PPSA98643", "TurboStation", true, true, false, Feature::none, false,
+         GameLibrary::turbostation}, // PC Engine / TG-16 / CD (JJBurtenshaw)
+        {"PPSA99922", "Snes9x PS5", true, false, false, Feature::none, true,
+         GameLibrary::snes9x}, // SNES / Super Famicom (MisterTemaki)
+        {"PPSA99921", "Genesis Plus GX PS5", true, false, false, Feature::none, true,
+         GameLibrary::genplus}, // Mega Drive / Sega CD / SMS / GG (MisterTemaki)
+        {"PPSA99924", "FBNeo PS5", true, false, false, Feature::none, true,
+         GameLibrary::fbneo}, // Arcade / FinalBurn Neo (MisterTemaki)
+        {"PPSA99925", "Beetle PCE PS5", true, false, false, Feature::none, true,
+         GameLibrary::beetlepce}, // PC Engine / TG-16 / CD (MisterTemaki)
+        {"PPSA99927", "Stella PS5", true, false, false, Feature::none, true,
+         GameLibrary::stella}, // Atari 2600 / 5200 / 7800 / Lynx (MisterTemaki)
         {"PPSA00000", "Payload", true, false, false, Feature::payload_target}, // ELF payloads
         {"PPSA99002", "ProsperoLight", false, true, true}, // Moonlight/Sunshine streaming
         {"", "Generic (enter a title ID)", false, false},
@@ -124,6 +144,123 @@ std::string new_title_id(const std::string &forwarders_root)
 bool valid_title_id(const std::string &id)
 {
     return psfwd_valid_title_id(id.c_str()) != 0;
+}
+
+const char *default_badge_for_target(const std::string &target)
+{
+    if (target == "PPSA99248" || target == "PPSA98510")
+        return "ps1.png";
+    if (target == "PPSA99203" || target == "PPSA99249")
+        return "ps2.png";
+    if (target == "PPSA99008" || target == "PPSA99016")
+        return "switch.png";
+    if (target == "PPSA50011")
+        return "x360.png";
+    if (target == "PPSA99764")
+        return "gc.png";
+    if (target == "PPSA99002")
+        return "steam.png";
+    if (target == "PPSA99247")
+        return "dreamcast.png";
+    if (target == "PPSA98642")
+        return "saturn.png";
+    if (target == "PPSA98646" || target == "PPSA99922")
+        return "snes.png";
+    if (target == "PPSA98643" || target == "PPSA99925")
+        return "tg16.png";
+    if (target == "PPSA99921")
+        return "genesis.png";
+    if (target == "PPSA99924")
+        return "mame.png";
+    if (target == "PPSA99927")
+        return "atari-2600.png";
+    return nullptr;
+}
+
+std::string resolve_badge_file(const std::string &target, const std::string &badge_override)
+{
+    if (badge_override == "none")
+        return {};
+    if (!badge_override.empty())
+        return badge_override;
+    const char *def = default_badge_for_target(target);
+    return def != nullptr ? std::string(def) : std::string{};
+}
+
+std::vector<std::string> list_platform_badges(const std::string &badges_dir)
+{
+    std::vector<std::string> out;
+    DIR *dir = ::opendir(badges_dir.c_str());
+    if (dir == nullptr)
+        return out;
+    while (const dirent *entry = ::readdir(dir))
+    {
+        const std::string name = entry->d_name;
+        if (name.size() > 4 && name[0] != '.' &&
+            name.compare(name.size() - 4, 4, ".png") == 0)
+            out.push_back(name);
+    }
+    ::closedir(dir);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::string badge_display_name(const std::string &filename)
+{
+    if (filename.empty())
+        return "Auto";
+    if (filename == "none")
+        return "None";
+    std::string stem = filename;
+    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".png") == 0)
+        stem.resize(stem.size() - 4);
+    if (stem == "ps1") return "PS1";
+    if (stem == "ps2") return "PS2";
+    if (stem == "ps3") return "PS3";
+    if (stem == "ps4") return "PS4";
+    if (stem == "ps5") return "PS5";
+    if (stem == "psone") return "PSone";
+    if (stem == "psp") return "PSP";
+    if (stem == "psvita") return "PS Vita";
+    if (stem == "x360") return "Xbox 360";
+    if (stem == "gc") return "GameCube";
+    if (stem == "wiiu") return "Wii U";
+    if (stem == "nds") return "Nintendo DS";
+    if (stem == "3ds") return "Nintendo 3DS";
+    if (stem == "n64") return "Nintendo 64";
+    if (stem == "nes") return "NES";
+    if (stem == "snes") return "SNES";
+    if (stem == "gb") return "Game Boy";
+    if (stem == "gbc") return "Game Boy Color";
+    if (stem == "gba") return "Game Boy Advance";
+    if (stem == "tg16") return "TurboGrafx-16 / PCE";
+    if (stem == "mame") return "Arcade / MAME";
+    if (stem == "pc") return "PC";
+    if (stem == "gog") return "GOG";
+    if (stem == "ea-play") return "EA Play";
+    if (stem == "quest-vr") return "Quest VR";
+    if (stem == "sega-cd") return "Sega CD";
+    if (stem == "genesis-32x") return "Genesis 32X";
+    if (stem == "megadrive-32x") return "Mega Drive 32X";
+    if (stem == "saturn-jp") return "Sega Saturn (JP)";
+    if (stem == "xbox-series-x") return "Xbox Series X";
+    std::string label;
+    bool cap = true;
+    for (char c : stem)
+    {
+        if (c == '-' || c == '_')
+        {
+            label.push_back(' ');
+            cap = true;
+        }
+        else
+        {
+            label.push_back(cap ? static_cast<char>(std::toupper(static_cast<unsigned char>(c)))
+                                : c);
+            cap = false;
+        }
+    }
+    return label;
 }
 
 } // namespace fwd

@@ -129,13 +129,22 @@ $(DIRECT_FORWARDER_EBOOT): $(RUNTIME) tools/direct-forwarder/src/main.c tools/di
 $(DIRECT_DAEMON_ELF): tools/direct-forwarder/daemon/main.c
 	@printf '%s\n' '==> [direct] Building the zero-copy nullfs mount daemon'
 	@mkdir -p $(dir $@)
-	@$(PAYLOAD_SDK)/bin/prospero-clang -Wall -Wextra -Werror -O2 -o $@ $< -lkernel_sys
+	@$(PAYLOAD_SDK)/bin/prospero-clang -Wall -Wextra -Werror -O2 -o $@ $< -lkernel_sys -lSceUserService
 
 $(DIRECT_LAPY_SERVICE_ELF):
 	@printf '%s\n' '==> [direct] Building the resident Lapy wildcard service daemon'
 	@mkdir -p $(dir $@)
 	@rm -rf /tmp/lapy-service-src && cp -a .deps/lapy/PS5-Lapy-JB-Daemon-b48b7d7 /tmp/lapy-service-src
-	@python3 -c 'from pathlib import Path; p=Path("/tmp/lapy-service-src/source/owned_root_daemon.c"); s=p.read_text(); s=s.replace("extern intptr_t kernel_get_ucred_prison(pid_t pid);\n", "extern intptr_t kernel_get_ucred_prison(pid_t pid);\nextern int sceKernelSetProcessName(const char *name);\n"); s=s.replace("#if !LAPY_ELF_HELPER\n    if (!logging_ready) return 2;", "#if LAPY_SERVICE\n    (void)sceKernelSetProcessName(\"fwd-lapy-service\");\n#endif\n#if !LAPY_ELF_HELPER && !LAPY_SERVICE\n    if (!logging_ready) return 2;"); s=s.replace("if (error == EBUSY || error == ESRCH) {\n            error = 0;\n            continue;\n        }\n        if (error) goto done;", "if (error) {\n            error = 0;\n            continue;\n        }"); p.write_text(s)'
+	@python3 -c 'from functools import reduce; from pathlib import Path; p=Path("/tmp/lapy-service-src/source/owned_root_daemon.c"); s=p.read_text(); \
+patches=[ \
+("extern intptr_t kernel_get_ucred_prison(pid_t pid);\n", "extern intptr_t kernel_get_ucred_prison(pid_t pid);\nextern int sceKernelSetProcessName(const char *name);\n"), \
+("#if !LAPY_ELF_HELPER\n    if (!logging_ready) return 2;", "#if LAPY_SERVICE\n    (void)sceKernelSetProcessName(\"fwd-lapy-service\");\n#endif\n#if !LAPY_ELF_HELPER && !LAPY_SERVICE\n    if (!logging_ready) return 2;"), \
+("if (found) break;\n            usleep(100000);", "if (found) break;\n            usleep(25000);"), \
+("error = run_one(pid, root, &baseline,\n                        thread_credential_offset);", "for (unsigned attempt = 0; attempt < 4; ++attempt) {\n            error = run_one(pid, root, &baseline,\n                            thread_credential_offset);\n            if (error != EBUSY) break;\n            usleep(50000);\n            if ((error = sample_root(root, \"before_request\", &baseline)))\n                goto done;\n        }"), \
+("if (error == EBUSY || error == ESRCH) {\n            error = 0;\n            continue;\n        }\n        if (error) goto done;", "if (error) {\n            error = 0;\n            continue;\n        }") \
+]; \
+assert all(old in s for old, _ in patches), "lapy-service patch mismatch"; \
+p.write_text(reduce(lambda t, kv: t.replace(kv[0], kv[1], 1), patches, s))'
 	@python3 /tmp/lapy-service-src/tools/build_owned_daemon.py \
 		--sdk "$(CURDIR)/.deps/lapy/ps5-payload-sdk-v0.42" \
 		--logging-client "$(CURDIR)/.deps/lapy/ps5log-1ae1f918" \
@@ -234,7 +243,7 @@ test-psx-library:
 		-o build/tests/psfwd.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_psx_library.cpp \
-		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/crux2_library.cpp src/fwd/retroarch_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
+		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/crux2_library.cpp src/fwd/retroarch_library.cpp src/fwd/rom_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/psfwd.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_psx_library
 	@build/tests/test_psx_library
@@ -249,7 +258,7 @@ test-eden-library:
 		-o build/tests/eden-image.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_eden_library.cpp \
-		src/fwd/crux2_library.cpp src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/retroarch_library.cpp src/fwd/x360_library.cpp \
+		src/fwd/crux2_library.cpp src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/retroarch_library.cpp src/fwd/rom_library.cpp src/fwd/x360_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/eden-psfwd.o build/tests/eden-image.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_eden_library
 	@build/tests/test_eden_library

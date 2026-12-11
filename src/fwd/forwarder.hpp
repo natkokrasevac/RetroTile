@@ -35,9 +35,18 @@ enum class GameLibrary : std::uint8_t
     eden,      // ProsperoEden
     ps2,       // PS5SX2
     psswan,    // PSSwanStation (Press5elect)
-    porpoise,  // Porpoise (GameCube / Wii)
-    crux2,     // Crux2 (PS2)
-    retroarch, // RetroArch (multi-system)
+    porpoise,     // Porpoise (GameCube / Wii)
+    crux2,        // Crux2 (PS2)
+    retroarch,    // RetroArch (multi-system)
+    flycast,      // PSFlyCast (Dreamcast / NAOMI / Atomiswave)
+    ymirstation,  // YmirStation (Sega Saturn)
+    cyclestation, // CycleStation (SNES)
+    turbostation, // TurboStation (PC Engine / TG-16)
+    snes9x,       // Snes9x PS5 (SNES)
+    genplus,      // Genesis Plus GX PS5 (Mega Drive / Sega CD / SMS / GG)
+    fbneo,        // FBNeo PS5 (Arcade)
+    beetlepce,    // Beetle PCE PS5 (PC Engine / TG-16 / CD)
+    stella,       // Stella PS5 (Atari 2600 / 5200 / 7800 / Lynx)
 };
 
 // A known target app, for the picker.
@@ -90,6 +99,9 @@ struct Forwarder
     std::string app;          // streaming target: the app to start on that PC
     bool exit_after_game = false;
     std::vector<Argument> extra_args; // anything beyond rom/exit flags
+    // Optional platform badge override: "" = auto from target, "none" = no badge,
+    // or a bundled badge filename such as "wii.png" / "dreamcast.png".
+    std::string badge;
 
     // Present on disk; the app keeps the paths so an edit can leave art alone.
     bool has_icon = false;
@@ -109,5 +121,20 @@ std::string new_title_id(const std::string &forwarders_root);
 
 // A title ID is PPSA/CUSA/LAPY followed by five digits.
 bool valid_title_id(const std::string &id);
+
+// Default bundled platform badge filename (e.g. "ps2.png") for a target emulator,
+// or nullptr if the target has no fixed platform badge.
+const char *default_badge_for_target(const std::string &target_title_id);
+
+// Effective badge filename after applying a Forwarder::badge override
+// ("" = auto, "none" = disabled, else explicit filename). Empty means no badge.
+std::string resolve_badge_file(const std::string &target_title_id,
+                               const std::string &badge_override);
+
+// Lists all *.png badge filenames in badges_dir, sorted alphabetically.
+std::vector<std::string> list_platform_badges(const std::string &badges_dir);
+
+// Human-readable platform label for a badge filename (e.g. "atari-2600.png" -> "Atari 2600").
+std::string badge_display_name(const std::string &filename);
 
 } // namespace fwd
