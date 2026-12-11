@@ -12,14 +12,18 @@
 #include "core/json.hpp"
 #include "psfwd.h"
 
+#include <arpa/inet.h>
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <string>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -372,72 +376,43 @@ void write_ps5sx2_tile_markers(const std::string &tile_dir, const Forwarder &for
     ensure_ps5sx2_whitelist(forwarder.title_id);
 }
 
-const char *badge_file_for_target(const std::string &target)
+void remove_tile_badge(const std::string &root, const std::string &title_id)
 {
-    if (target == "PPSA99248" || target == "PPSA98510")
-        return "ps1.png";
-    if (target == "PPSA99203" || target == "PPSA99249")
-        return "ps2.png";
-    if (target == "PPSA99008" || target == "PPSA99016")
-        return "switch.png";
-    if (target == "PPSA50011")
-        return "x360.png";
-    if (target == "PPSA99764")
-        return "gc.png";
-    if (target == "PPSA99002")
-        return "steam.png";
-    return nullptr;
+    if (!root.empty())
+        (void)::unlink((root + "/" + title_id + "/badge.png").c_str());
+    (void)::unlink(("/user/appmeta/" + title_id + "/badge.png").c_str());
 }
 
-void update_zhithemes_badge(const std::string &title_id, const std::string &target,
-                            const std::string &template_root)
+void update_tile_badge(const std::string &root, const std::string &title_id,
+                       const std::string &target, const std::string &badge_override,
+                       const std::string &template_root)
 {
-    const char *badge = badge_file_for_target(target);
-    if (badge == nullptr || !is_dir("/data/ZhiThemes/Assets/badges"))
+    const std::string badge = resolve_badge_file(target, badge_override);
+    if (badge.empty())
+    {
+        remove_tile_badge(root, title_id);
         return;
-    const std::string dst_png = std::string("/data/ZhiThemes/Assets/badges/") + badge;
-    if (!is_file(dst_png) && !template_root.empty())
-    {
-        std::string assets_dir = template_root;
-        while (!assets_dir.empty() && assets_dir.back() == '/')
-            assets_dir.pop_back();
-        const std::size_t slash = assets_dir.rfind('/');
-        if (slash != std::string::npos)
-        {
-            const std::string src_png = assets_dir.substr(0, slash) + "/badges/" + badge;
-            if (is_file(src_png))
-                (void)copy_file_mode(src_png, dst_png, 0644);
-        }
     }
-    const std::string path = "/data/ZhiThemes/Assets/badges/badges.json";
-    json::Value map = json::Value::object();
-    std::string text;
-    if (read_all_text(path, text))
-    {
-        json::Value parsed;
-        if (json::parse(text, parsed) && parsed.is_object())
-            map = std::move(parsed);
-    }
-    map.set(title_id, json::Value(badge));
-    (void)write_all_text(path, map.dump(2) + "\n");
-}
+    if (template_root.empty())
+        return;
 
-void remove_zhithemes_badge(const std::string &title_id)
-{
-    const std::string path = "/data/ZhiThemes/Assets/badges/badges.json";
-    std::string text;
-    if (!read_all_text(path, text))
+    std::string assets_dir = template_root;
+    while (!assets_dir.empty() && assets_dir.back() == '/')
+        assets_dir.pop_back();
+    const std::size_t slash = assets_dir.rfind('/');
+    if (slash == std::string::npos)
         return;
-    json::Value parsed;
-    if (!json::parse(text, parsed) || !parsed.is_object() || !parsed.has(title_id))
+
+    const std::string src_png = assets_dir.substr(0, slash) + "/badges/" + badge;
+    if (!is_file(src_png))
         return;
-    json::Value cleaned = json::Value::object();
-    for (const auto &kv : parsed.members())
-    {
-        if (kv.first != title_id)
-            cleaned.set(kv.first, kv.second);
-    }
-    (void)write_all_text(path, cleaned.dump(2) + "\n");
+
+    const std::string tile_dst = root + "/" + title_id + "/badge.png";
+    (void)copy_file_mode(src_png, tile_dst, 0644);
+
+    const std::string appmeta_dir = "/user/appmeta/" + title_id;
+    if (is_dir(appmeta_dir))
+        (void)copy_file_mode(src_png, appmeta_dir + "/badge.png", 0644);
 }
 
 bool populate_direct_tile(const std::string &target_dir, const std::string &tile_dir,
@@ -461,14 +436,14 @@ bool populate_direct_tile(const std::string &target_dir, const std::string &tile
             error = std::string("cannot copy direct-daemon.elf: ") + std::strerror(errno);
             return false;
         }
-        // Stage the shared wildcard Lapy service daemon once in /data/forwarder-manager/
-        // so direct-daemon.elf can auto-start it once per boot (zero manual setup).
+        // Stage the shared daemons once in /data/forwarder-manager/ so
+        // direct-daemon.elf and Forwarder Manager can always locate them even
+        // after Lapy elevation removes the sandboxed /app0 view.
+        (void)::mkdir("/data/forwarder-manager", 0777);
+        (void)copy_file_mode(daemon_src, "/data/forwarder-manager/direct-daemon.elf", 0777);
         const std::string lapy_src = direct_template_root + "/lapy-service.elf";
         if (is_file(lapy_src))
-        {
-            (void)::mkdir("/data/forwarder-manager", 0777);
             (void)copy_file_mode(lapy_src, "/data/forwarder-manager/lapy-service.elf", 0777);
-        }
         if (::mkdir((tile_dir + "/emu").c_str(), 0777) != 0 && errno != EEXIST)
         {
             error = std::string("cannot create emu mountpoint: ") + std::strerror(errno);
@@ -634,6 +609,14 @@ bool load_forwarder(const std::string &dir, Forwarder &out)
     out.has_icon = info.has_icon != 0;
     out.has_backgrounds = info.has_backgrounds != 0;
     out.has_music = info.has_music != 0;
+    std::string badge_text;
+    if (read_all_text(dir + "/badge.txt", badge_text))
+    {
+        while (!badge_text.empty() &&
+               (badge_text.back() == '\n' || badge_text.back() == '\r' || badge_text.back() == ' '))
+            badge_text.pop_back();
+        out.badge = std::move(badge_text);
+    }
     return true;
 }
 
@@ -697,11 +680,11 @@ int upgrade_forwarders(const std::string &root, const std::string &template_root
         const std::string direct_eboot = direct_template_root + "/eboot.bin";
         const std::string direct_daemon = direct_template_root + "/direct-daemon.elf";
         const std::string lapy_service = direct_template_root + "/lapy-service.elf";
+        (void)::mkdir("/data/forwarder-manager", 0777);
+        if (is_file(direct_daemon))
+            (void)copy_file_mode(direct_daemon, "/data/forwarder-manager/direct-daemon.elf", 0777);
         if (is_file(lapy_service))
-        {
-            (void)::mkdir("/data/forwarder-manager", 0777);
             (void)copy_file_mode(lapy_service, "/data/forwarder-manager/lapy-service.elf", 0777);
-        }
         for (const std::string &tile : direct_tiles)
         {
             if (is_file(direct_eboot))
@@ -758,40 +741,102 @@ WriteResult write_forwarder(const std::string &root, const std::string &template
                                   forwarder, link_error))
             return {false, link_error};
     }
-    update_zhithemes_badge(forwarder.title_id, forwarder.target, template_root);
+    const std::string badge_file = root + "/" + forwarder.title_id + "/badge.txt";
+    if (!forwarder.badge.empty())
+        (void)write_all_text(badge_file, forwarder.badge + "\n");
+    else
+        (void)::unlink(badge_file.c_str());
+    update_tile_badge(root, forwarder.title_id, forwarder.target, forwarder.badge, template_root);
     return {true, {}};
 }
 
 void uninstall_ps5_title(const std::string &title_id)
 {
 #if defined(__PROSPERO__) || defined(__ORBIS__)
-    using InitFn = int (*)();
-    using UninstallFn = int (*)(const char *);
-    static int mod = -1;
-    static InitFn init_fn = nullptr;
-    static UninstallFn uninstall_fn = nullptr;
-    static bool initialized = false;
-    if (mod < 0)
+    auto send_cmd = [](const std::string &cmd, bool &connected) -> bool
     {
-        mod = sceKernelLoadStartModule("/system/common/lib/libSceAppInstUtil.sprx", 0, nullptr, 0,
-                                       nullptr, nullptr);
-        if (mod >= 0)
+        connected = false;
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0)
+            return false;
+        timeval tv{};
+        tv.tv_sec = 2;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(10201);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0)
         {
-            void *p1 = nullptr;
-            void *p2 = nullptr;
-            if (sceKernelDlsym(mod, "sceAppInstUtilInitialize", &p1) == 0)
-                init_fn = reinterpret_cast<InitFn>(p1);
-            if (sceKernelDlsym(mod, "sceAppInstUtilAppUnInstall", &p2) == 0)
-                uninstall_fn = reinterpret_cast<UninstallFn>(p2);
+            ::close(fd);
+            return false;
+        }
+        connected = true;
+        const ssize_t sent = ::send(fd, cmd.data(), cmd.size(), 0);
+        char reply[64] = {};
+        const ssize_t got = sent > 0 ? ::recv(fd, reply, sizeof(reply) - 1, 0) : -1;
+        ::close(fd);
+        return got > 0 && std::strncmp(reply, "OK", 2) == 0;
+    };
+
+    bool connected = false;
+    if (send_cmd("UNINSTALL " + title_id + "\n", connected))
+        return;
+
+    // If fwd-direct-daemon isn't running yet, inject the latest direct-daemon.elf
+    // via elfldr:9021 and retry UNINSTALL.
+    if (connected)
+        return;
+    std::vector<unsigned char> elf;
+    for (const char *candidate : {"/data/forwarder-manager/direct-daemon.elf",
+                                  "/app0/assets/direct-forwarder-template/direct-daemon.elf",
+                                  "/mnt/usb0/PPSA99930/assets/direct-forwarder-template/direct-daemon.elf",
+                                  "/data/homebrew/PPSA99930/assets/direct-forwarder-template/direct-daemon.elf"})
+    {
+        std::FILE *f = std::fopen(candidate, "rb");
+        if (!f)
+            continue;
+        unsigned char buf[16384];
+        std::size_t n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+            elf.insert(elf.end(), buf, buf + n);
+        std::fclose(f);
+        if (!elf.empty())
+            break;
+    }
+    if (!elf.empty())
+    {
+        const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (s >= 0)
+        {
+            timeval tv{};
+            tv.tv_sec = 2;
+            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(9021);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (::connect(s, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0)
+            {
+                std::size_t off = 0;
+                while (off < elf.size())
+                {
+                    const ssize_t w = ::send(s, elf.data() + off, elf.size() - off, 0);
+                    if (w <= 0)
+                        break;
+                    off += static_cast<std::size_t>(w);
+                }
+            }
+            ::close(s);
+            for (int attempt = 0; attempt < 8; ++attempt)
+            {
+                ::usleep(150000);
+                if (send_cmd("UNINSTALL " + title_id + "\n", connected) || connected)
+                    break;
+            }
         }
     }
-    if (!initialized && init_fn != nullptr)
-    {
-        (void)init_fn();
-        initialized = true;
-    }
-    if (uninstall_fn != nullptr)
-        (void)uninstall_fn(title_id.c_str());
 #else
     (void)title_id;
 #endif
@@ -804,7 +849,7 @@ bool remove_forwarder(const std::string &root, const std::string &title_id)
     uninstall_ps5_title(title_id);
     const bool ok = psfwd_remove(root.c_str(), title_id.c_str()) != 0;
     if (ok)
-        remove_zhithemes_badge(title_id);
+        remove_tile_badge(root, title_id);
     return ok;
 }
 

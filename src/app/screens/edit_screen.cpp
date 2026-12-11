@@ -26,6 +26,7 @@
 #include "fwd/library_game.hpp"
 #include "fwd/psx_library.hpp"
 #include "fwd/retroarch_library.hpp"
+#include "fwd/rom_library.hpp"
 #include "fwd/rom_name.hpp"
 #include "fwd/store.hpp"
 #include "fwd/stream_catalog.hpp"
@@ -92,6 +93,7 @@ enum Row
     RowApp,
     RowExit,
     RowIcon,
+    RowBadge,
     RowBackground,
     RowMusic,
     RowGenerate,
@@ -168,6 +170,7 @@ class EditScreen final : public Screen
     ~EditScreen() override
     {
         join_convert();
+        join_delete();
         if (context_->music != nullptr)
             context_->music->stop();
         release_textures();
@@ -427,6 +430,8 @@ class EditScreen final : public Screen
             games_ = read_crux2_library();
         else if (retroarch)
             games_ = read_retroarch_library();
+        else if (is_generic_rom_library(current_target().library))
+            games_ = read_rom_library(current_target().library);
         else
             games_ = read_psx_library(psx_game_paths(), std::string(kPsxDataRoot) + "/covers");
         PickList list;
@@ -509,6 +514,20 @@ class EditScreen final : public Screen
             context.push(make_file_picker_screen(
                 context, "/mnt/usb0",
                 {".rvz", ".wbfs", ".gcz", ".wia", ".gcm", ".ciso", ".iso", ".dol", ".elf", ".m3u"},
+                [self](const std::string &path)
+                {
+                    self->forwarder_.rom = path;
+                    if (self->forwarder_.display_name.empty())
+                        self->forwarder_.display_name =
+                            library_game_name(self->forwarder_.target, path);
+                    self->dirty_ = true;
+                }));
+            return;
+        }
+        if (is_generic_rom_library(current_target().library))
+        {
+            context.push(make_file_picker_screen(
+                context, "/mnt/usb0", rom_library_extensions(current_target().library),
                 [self](const std::string &path)
                 {
                     self->forwarder_.rom = path;
@@ -638,6 +657,16 @@ class EditScreen final : public Screen
 
         form_.add_header("Presentation");
         form_.add_action(RowIcon, "Tile icon").text = has_icon() ? "set" : "(required)";
+        std::string badge_label;
+        if (forwarder_.badge.empty())
+        {
+            const char *def = default_badge_for_target(forwarder_.target);
+            badge_label =
+                def != nullptr ? ("Auto (" + badge_display_name(def) + ")") : "Auto (none)";
+        }
+        else
+            badge_label = badge_display_name(forwarder_.badge);
+        form_.add_action(RowBadge, "Platform badge").text = badge_label;
         form_.add_action(RowBackground, "Backgrounds").text =
             has_background() ? "set" : "(optional)";
         form_.add_action(RowMusic, "Selection music").text = has_music() ? "set" : "(optional)";
@@ -681,7 +710,8 @@ class EditScreen final : public Screen
         Assets save_assets = assets_;
         if (context.settings.icon_badge && !save_assets.icon_png.empty())
             save_assets.icon_png = stamp_platform_badge_png(
-                save_assets.icon_png, forwarder_.target, paths::assets() + "/badges");
+                save_assets.icon_png, forwarder_.target, paths::assets() + "/badges",
+                forwarder_.badge);
         const std::string direct_template =
             context.settings.direct_launch ? context.direct_template_root : std::string{};
         const WriteResult result =
@@ -706,9 +736,11 @@ class EditScreen final : public Screen
         age_ += dt;
         clock_ += dt;
         poll_convert(context);
+        poll_delete(context, feedback);
         refresh_preview(context);
-        if (converting_)
+        if (converting_ || deleting_)
         {
+            dialog_.update(dt);
             toasts_.update(dt, feedback);
             return;
         }
@@ -730,9 +762,9 @@ class EditScreen final : public Screen
             const hui::ui::Event event = dialog_.handle(input, feedback);
             if (event == hui::ui::Event::activated && dialog_.choice() == 1)
             {
-                remove_forwarder(context.settings.forwarders_root, forwarder_.title_id);
-                feedback.play(hui::audio::Cue::complete);
-                context.pop();
+                start_delete(context.settings.forwarders_root, forwarder_.title_id);
+                dialog_.update(dt);
+                toasts_.update(dt, feedback);
                 return;
             }
             dialog_.update(dt);
@@ -881,6 +913,9 @@ class EditScreen final : public Screen
                                          }));
             break;
         }
+        case RowBadge:
+            open_badge_list(context);
+            break;
         case RowBackground:
         {
             EditScreen *self = this;
@@ -1025,6 +1060,69 @@ class EditScreen final : public Screen
         }
     }
 
+    // ---- forwarder deletion (worker thread) -------------------------------
+    void start_delete(std::string root, std::string title_id)
+    {
+        join_delete();
+        delete_root_ = std::move(root);
+        delete_title_id_ = std::move(title_id);
+        delete_ok_ = false;
+        delete_done_.store(false);
+        deleting_ = true;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 1u << 20);
+        if (pthread_create(&delete_thread_, &attr, &EditScreen::delete_entry, this) == 0)
+            delete_running_ = true;
+        else
+        {
+            delete_ok_ = remove_forwarder(delete_root_, delete_title_id_);
+            delete_done_.store(true);
+        }
+        pthread_attr_destroy(&attr);
+    }
+
+    static void *delete_entry(void *arg)
+    {
+        auto *self = static_cast<EditScreen *>(arg);
+        self->delete_ok_ = remove_forwarder(self->delete_root_, self->delete_title_id_);
+        self->delete_done_.store(true);
+        return nullptr;
+    }
+
+    void join_delete()
+    {
+        if (delete_running_)
+        {
+            pthread_join(delete_thread_, nullptr);
+            delete_running_ = false;
+        }
+    }
+
+    void poll_delete(Context &context, hui::ui::Feedback &feedback)
+    {
+        if (!deleting_ || !delete_done_.load())
+            return;
+        join_delete();
+        deleting_ = false;
+        const std::string name =
+            forwarder_.display_name.empty() ? forwarder_.title_id : forwarder_.display_name;
+        if (delete_ok_)
+        {
+            feedback.play(hui::audio::Cue::complete);
+            context.pending_toast_kind = hui::ui::StatusKind::success;
+            context.pending_toast_title = "Deleted " + name;
+            context.pending_toast_detail = forwarder_.title_id + " removed from Home Screen";
+            context.pop();
+        }
+        else
+        {
+            feedback.play(hui::audio::Cue::error);
+            toasts_.push(hui::ui::StatusKind::danger, "Could not delete " + name,
+                         forwarder_.title_id);
+        }
+    }
+
     bool dev_inject_text(Context &context, const std::string &text) override
     {
         if (!prompt_.is_open())
@@ -1071,6 +1169,68 @@ class EditScreen final : public Screen
             break;
         }
         build(context);
+    }
+
+    void open_badge_list(Context &context)
+    {
+        const std::string badges_dir = paths::assets() + "/badges";
+        badges_ = list_platform_badges(badges_dir);
+
+        PickList list;
+        list.heading = "Pick a platform badge";
+        list.caption = std::to_string(badges_.size()) +
+                       " badges (shown on PS5 Home & Library and stamped on new icons)";
+        list.no_art = "no badge";
+
+        const char *def = default_badge_for_target(forwarder_.target);
+        PickItem auto_item;
+        auto_item.title = "Auto";
+        auto_item.value = forwarder_.badge.empty() ? "Selected" : "Default";
+        auto_item.subtitle =
+            def != nullptr ? ("Default for target: " + badge_display_name(def))
+                           : "No default badge for this target";
+        if (def != nullptr)
+        {
+            const std::string full = badges_dir + "/" + def;
+            auto_item.art = [full]() { return make_badge_preview_png(full); };
+        }
+        list.items.push_back(std::move(auto_item));
+
+        PickItem none_item;
+        none_item.title = "None";
+        none_item.value = forwarder_.badge == "none" ? "Selected" : "Off";
+        none_item.subtitle = "No platform badge on icon or Home Screen";
+        list.items.push_back(std::move(none_item));
+
+        for (const std::string &file : badges_)
+        {
+            PickItem item;
+            item.title = badge_display_name(file);
+            if (forwarder_.badge == file)
+                item.value = "Selected";
+            item.subtitle = file;
+            const std::string full = badges_dir + "/" + file;
+            item.art = [full]() { return make_badge_preview_png(full); };
+            list.items.push_back(std::move(item));
+        }
+
+        EditScreen *self = this;
+        context.push(make_list_picker_screen(
+            context, std::move(list),
+            [self](int index)
+            {
+                if (index == 0)
+                    self->forwarder_.badge.clear();
+                else if (index == 1)
+                    self->forwarder_.badge = "none";
+                else if (index >= 2 &&
+                         static_cast<std::size_t>(index - 2) < self->badges_.size())
+                    self->forwarder_.badge = self->badges_[static_cast<std::size_t>(index - 2)];
+                else
+                    return;
+                self->dirty_ = true;
+                self->icon_dirty_ = true;
+            }));
     }
 
     // ---- live preview: icon, background and music ---------------------------
@@ -1125,7 +1285,7 @@ class EditScreen final : public Screen
                 const std::vector<unsigned char> preview_png =
                     context.settings.icon_badge
                         ? stamp_platform_badge_png(assets_.icon_png, forwarder_.target,
-                                                   paths::assets() + "/badges")
+                                                   paths::assets() + "/badges", forwarder_.badge)
                         : assets_.icon_png;
                 icon_tex_ = upload_image_texture(context.renderer, preview_png.data(),
                                                  preview_png.size());
@@ -1209,8 +1369,48 @@ class EditScreen final : public Screen
         form_.draw(overlay);
         dialog_.draw(overlay);
         prompt_.draw(overlay);
+        if (deleting_)
+            draw_deleting_overlay(context, overlay);
         toasts_.draw(overlay);
         return true;
+    }
+
+    void draw_deleting_overlay(Context &context, hui::ui::Canvas &overlay) const
+    {
+        hui::gfx::DrawList &list = overlay.list;
+        const hui::ui::Fonts &fonts = context.fonts;
+        const Rect screen{0.0f, 0.0f, hui::gfx::kVirtualWidth, hui::gfx::kVirtualHeight};
+        list.rounded_rect(screen, 0.0f, Color::rgb(0x05070e, 0.65f));
+
+        const Rect card{(hui::gfx::kVirtualWidth - 680.0f) * 0.5f,
+                        (hui::gfx::kVirtualHeight - 260.0f) * 0.5f, 680.0f, 260.0f};
+        list.shadow({card.x, card.y + 18.0f, card.w, card.h}, 32.0f, 48.0f,
+                    Color::rgb(0x000000, 0.55f));
+        if (overlay.glass != 0)
+            list.glass(overlay.glass, card, 32.0f, kWhite);
+        list.rounded_rect(card, 32.0f, Color::rgb(0x111524, 0.84f));
+        list.bordered_rect(card, 32.0f, Color::rgb(0x000000, 0.0f), 1.5f,
+                           kWhite.with_alpha(0.20f));
+
+        const float cx = card.cx();
+        const float cy = card.y + 82.0f;
+        const float radius = 32.0f;
+        const float thickness = 6.0f;
+        list.ring(cx, cy, radius, thickness, kWhite.with_alpha(0.16f));
+        const float start = context.settings.reduced_motion ? 0.0f : clock_ * 5.2f;
+        const float sweep = context.settings.reduced_motion
+                                ? 2.1f
+                                : (1.85f + 0.55f * std::sin(clock_ * 2.6f));
+        list.arc(cx, cy, radius, thickness, start, sweep, accent(), true);
+
+        const std::string name =
+            forwarder_.display_name.empty() ? forwarder_.title_id : forwarder_.display_name;
+        const std::string heading = "Deleting " + name + "...";
+        hui::ui::text(list, fonts.semibold,
+                      fonts.semibold.font->fit(heading, 28.0f, card.w - 64.0f), cx,
+                      card.y + 168.0f, 28.0f, kWhite, hui::gfx::Align::center);
+        hui::ui::text(list, fonts.regular, "Removing tile from PS5 Home Screen...", cx,
+                      card.y + 210.0f, 21.0f, kWhite.with_alpha(0.68f), hui::gfx::Align::center);
     }
 
     // The forwarder's own background under everything, darkened toward the
@@ -1455,6 +1655,7 @@ class EditScreen final : public Screen
     std::string x360_install_;
     std::vector<LibraryGame> games_;
     std::vector<RetroArchCore> cores_;
+    std::vector<std::string> badges_;
     bool choose_game_file_ = false; // open the file picker on the next frame
     bool background_dirty_ = false; // a new background was picked
     bool music_dirty_ = false;      // new music was picked or converted
@@ -1470,6 +1671,15 @@ class EditScreen final : public Screen
     std::vector<unsigned char> convert_out_;
     std::string convert_name_;
     std::string convert_error_;
+
+    // Forwarder deletion worker.
+    bool deleting_ = false;
+    bool delete_running_ = false;
+    std::atomic<bool> delete_done_{false};
+    bool delete_ok_ = false;
+    pthread_t delete_thread_{};
+    std::string delete_root_;
+    std::string delete_title_id_;
 };
 
 } // namespace

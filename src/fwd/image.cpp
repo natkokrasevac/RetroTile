@@ -594,6 +594,20 @@ BadgeStyle badge_for_target(const std::string &target)
         return {"GC", "gc.png", 91, 75, 154, false};
     if (target == "PPSA99002")
         return {"STEAM", "steam.png", 23, 26, 33, false};
+    if (target == "PPSA99247")
+        return {"DC", "dreamcast.png", 224, 96, 32, false};
+    if (target == "PPSA98642")
+        return {"SATURN", "saturn.png", 38, 72, 160, false};
+    if (target == "PPSA98646" || target == "PPSA99922")
+        return {"SNES", "snes.png", 96, 76, 164, false};
+    if (target == "PPSA98643" || target == "PPSA99925")
+        return {"PCE", "tg16.png", 214, 90, 28, false};
+    if (target == "PPSA99921")
+        return {"GENESIS", "genesis.png", 24, 90, 178, false};
+    if (target == "PPSA99924")
+        return {"ARCADE", "mame.png", 40, 44, 56, false};
+    if (target == "PPSA99927")
+        return {"ATARI", "atari-2600.png", 180, 42, 34, false};
     return {nullptr, nullptr, 0, 0, 0, false};
 }
 
@@ -809,10 +823,18 @@ void blend_over(unsigned char *dst, float r, float g, float b, float a)
 
 std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned char> &png,
                                                     const std::string &target_title_id,
-                                                    const std::string &badges_dir)
+                                                    const std::string &badges_dir,
+                                                    const std::string &badge_override)
 {
-    const BadgeStyle style = badge_for_target(target_title_id);
-    if (style.label == nullptr || png.empty())
+    if (png.empty() || badge_override == "none")
+        return png;
+    BadgeStyle style = badge_for_target(target_title_id);
+    std::string chosen_file;
+    if (!badge_override.empty())
+        chosen_file = badge_override;
+    else if (style.file != nullptr)
+        chosen_file = style.file;
+    if (chosen_file.empty() && style.label == nullptr)
         return png;
 
     int w = 0;
@@ -825,13 +847,13 @@ std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned c
 
     // Prefer the bundled official platform logo PNG inside a crisp white pill
     // (matching Sony's native PS5 home-screen badge aesthetic).
-    if (!badges_dir.empty() && style.file != nullptr)
+    if (!badges_dir.empty() && !chosen_file.empty())
     {
         std::vector<unsigned char> logo_bytes;
         int lw = 0;
         int lh = 0;
         std::vector<unsigned char> logo_rgba;
-        if (read_file_bytes(badges_dir + "/" + style.file, logo_bytes) &&
+        if (read_file_bytes(badges_dir + "/" + chosen_file, logo_bytes) &&
             decode_image(logo_bytes.data(), logo_bytes.size(), lw, lh, logo_rgba) && lw > 0 &&
             lh > 0)
         {
@@ -957,6 +979,9 @@ std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned c
         }
     }
 
+    if (style.label == nullptr)
+        return png;
+
     const float glyph_h = 28.0f * scale;
     const float glyph_gap = 6.0f * scale;
     const float stroke_r = 2.6f * scale;
@@ -1039,6 +1064,72 @@ std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned c
     }
 
     return make_icon_png_rgba(rgba.data(), w, h);
+}
+
+std::vector<unsigned char> make_badge_preview_png(const std::string &badge_path)
+{
+    std::vector<unsigned char> bytes;
+    int lw = 0;
+    int lh = 0;
+    std::vector<unsigned char> logo_rgba;
+    if (!read_file_bytes(badge_path, bytes) ||
+        !decode_image(bytes.data(), bytes.size(), lw, lh, logo_rgba) || lw <= 0 || lh <= 0)
+        return {};
+
+    int min_x = lw, min_y = lh, max_x = -1, max_y = -1;
+    for (int y = 0; y < lh; ++y)
+    {
+        for (int x = 0; x < lw; ++x)
+        {
+            if (logo_rgba[(static_cast<std::size_t>(y) * lw + x) * 4 + 3] > 16)
+            {
+                min_x = std::min(min_x, x);
+                min_y = std::min(min_y, y);
+                max_x = std::max(max_x, x);
+                max_y = std::max(max_y, y);
+            }
+        }
+    }
+    if (max_x < min_x || max_y < min_y)
+        return {};
+
+    const int cw = max_x - min_x + 1;
+    const int ch = max_y - min_y + 1;
+    std::vector<unsigned char> cropped(static_cast<std::size_t>(cw) * ch * 4);
+    for (int y = 0; y < ch; ++y)
+    {
+        std::memcpy(&cropped[static_cast<std::size_t>(y) * cw * 4],
+                    &logo_rgba[(static_cast<std::size_t>(min_y + y) * lw + min_x) * 4],
+                    static_cast<std::size_t>(cw) * 4);
+    }
+
+    constexpr int kOut = 256;
+    const float fit = std::min(204.0f / static_cast<float>(cw), 140.0f / static_cast<float>(ch));
+    const int rw = std::max(1, static_cast<int>(std::lround(cw * fit)));
+    const int rh = std::max(1, static_cast<int>(std::lround(ch * fit)));
+    std::vector<unsigned char> resized(static_cast<std::size_t>(rw) * rh * 4);
+    stbir_resize_uint8_linear(cropped.data(), cw, ch, cw * 4, resized.data(), rw, rh, rw * 4,
+                              STBIR_RGBA);
+
+    // Crisp white background so monochrome black badges pop cleanly in the dark picker.
+    std::vector<unsigned char> canvas(static_cast<std::size_t>(kOut) * kOut * 4, 255);
+    const int ox = (kOut - rw) / 2;
+    const int oy = (kOut - rh) / 2;
+    for (int y = 0; y < rh; ++y)
+    {
+        for (int x = 0; x < rw; ++x)
+        {
+            const unsigned char *src = &resized[(static_cast<std::size_t>(y) * rw + x) * 4];
+            unsigned char *dst = &canvas[(static_cast<std::size_t>(oy + y) * kOut + (ox + x)) * 4];
+            blend_over(dst, static_cast<float>(src[0]), static_cast<float>(src[1]),
+                       static_cast<float>(src[2]), static_cast<float>(src[3]) / 255.0f);
+        }
+    }
+
+    std::vector<unsigned char> out;
+    if (stbi_write_png_to_func(png_write_cb, &out, kOut, kOut, 4, canvas.data(), kOut * 4) == 0)
+        return {};
+    return out;
 }
 
 } // namespace fwd

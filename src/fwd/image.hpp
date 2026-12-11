@@ -77,11 +77,16 @@ bool write_png_file(const char *path, const unsigned char *rgba, int w, int h);
 
 // Stamps a sleek white rounded platform badge (loaded from badges_dir/<platform>.png,
 // falling back to a vector pill) into the bottom-right corner of a 512x512 icon PNG
-// based on the target emulator's Title ID. Returns the original PNG bytes if target
-// has no badge.
+// based on the target emulator's Title ID (or badge_override: "none" disables stamping,
+// non-empty selects that badge filename). Returns the original PNG bytes if no badge applies.
 std::vector<unsigned char> stamp_platform_badge_png(const std::vector<unsigned char> &png,
                                                     const std::string &target_title_id,
-                                                    const std::string &badges_dir = {});
+                                                    const std::string &badges_dir = {},
+                                                    const std::string &badge_override = {});
+
+// Renders a 256x256 white-background preview PNG of a monochrome platform badge
+// file so it reads clearly in the dark badge picker UI.
+std::vector<unsigned char> make_badge_preview_png(const std::string &badge_path);
 
 constexpr int kIconSize = 512;
 constexpr int kBackgroundWidth = 1920;
