@@ -19,6 +19,7 @@
 #include "gfx/gl_batch.hpp"
 #include "gfx/backdrop_spec.hpp"
 #include "gfx/renderer.hpp"
+#include "ui/components/toast.hpp"
 #include "ui/fonts.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/motion.hpp"
@@ -86,6 +87,7 @@ class HomeScreen final : public Screen
 
     void restyle(Context &context) override
     {
+        toasts_.style.theme = context.theme;
     }
 
     void release_textures()
@@ -227,6 +229,14 @@ class HomeScreen final : public Screen
     {
         clock_ += dt;
         age_ += dt;
+        if (!context.pending_toast_title.empty())
+        {
+            toasts_.push(context.pending_toast_kind, std::move(context.pending_toast_title),
+                         std::move(context.pending_toast_detail));
+            context.pending_toast_title.clear();
+            context.pending_toast_detail.clear();
+        }
+        toasts_.update(dt, feedback);
 
         // Hold Circle to close the app. The press must start here: a Circle
         // still held from closing another screen does not count.
@@ -365,12 +375,12 @@ class HomeScreen final : public Screen
             return glass;
         }
 
-        (void)overlay;
         hui::gfx::DrawList &list = scene.list;
         draw_header(context, list);
         draw_hero(context, list);
         draw_shelf(context, list);
         draw_close_hold(context, list);
+        toasts_.draw(overlay);
         return false;
     }
 
@@ -597,7 +607,7 @@ class HomeScreen final : public Screen
                            "on port 9021, or uses a running PS5-Lapy-JB-Daemon. Make sure "
                            "the jailbreak and elfldr are running, then relaunch. Elevation: " +
                                context.elevation_status + ".",
-                           96, 420, 26, 1500, 1.5f, kWhite.with_alpha(0.7f), 6);
+                           96, 420, 26, 1500, 38.0f, kWhite.with_alpha(0.7f), 6);
         return false;
     }
 
@@ -629,6 +639,7 @@ class HomeScreen final : public Screen
     hui::ui::SpringRect ring_;
     hui::ui::Pulse nudge_;
     float nudge_direction_ = 0.0f;
+    mutable hui::ui::ToastStack toasts_;
 };
 
 } // namespace

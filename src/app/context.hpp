@@ -6,6 +6,7 @@
 #include "app/settings.hpp"
 #include "audio/mixer.hpp"
 #include "gfx/renderer.hpp"
+#include "ui/components/overlay.hpp"
 #include "ui/feedback.hpp"
 #include "ui/fonts.hpp"
 #include "ui/theme.hpp"
@@ -39,6 +40,11 @@ struct Context
     bool quit = false;
     hui::audio::Mixer *mixer = nullptr; // the app's mixer (main.cpp owns it)
     PreviewMusic *music = nullptr;      // edit-screen preview music deck
+
+    // One-shot toast queued by a popping screen for the screen underneath.
+    hui::ui::StatusKind pending_toast_kind = hui::ui::StatusKind::success;
+    std::string pending_toast_title;
+    std::string pending_toast_detail;
 
     // Navigation requests, applied by the app between frames.
     std::vector<std::unique_ptr<Screen>> push_requests;
