@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <ps5/kernel.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -47,6 +48,9 @@
 
 extern int sceKernelGetAppInfo(pid_t pid, void *info);
 extern int sceKernelSetProcessName(const char *name);
+extern int sceUserServiceInitialize(void *params);
+extern int sceKernelLoadStartModule(const char *path, size_t args, const void *argp,
+                                    uint32_t flags, const void *opt, int *res);
 
 typedef struct
 {
@@ -577,6 +581,50 @@ static bool handle_mount(const char *title_id, const char *target_id, char *err,
     return true;
 }
 
+static int handle_uninstall(const char *title_id)
+{
+    typedef int (*init_fn_t)(void);
+    typedef int (*uninstall_fn_t)(const char *);
+    static int mod = -1;
+    static init_fn_t init_fn = NULL;
+    static uninstall_fn_t uninstall_fn = NULL;
+    static bool user_inited = false;
+    log_line("UNINSTALL %s: starting", title_id);
+    if (!user_inited)
+    {
+        (void)sceUserServiceInitialize(NULL);
+        user_inited = true;
+    }
+    if (mod < 0)
+    {
+        mod = sceKernelLoadStartModule("/system/common/lib/libSceAppInstUtil.sprx", 0, NULL, 0,
+                                       NULL, NULL);
+        if (mod >= 0)
+        {
+            const pid_t self = getpid();
+            init_fn = (init_fn_t)kernel_dynlib_dlsym(self, (uint32_t)mod,
+                                                      "sceAppInstUtilInitialize");
+            uninstall_fn = (uninstall_fn_t)kernel_dynlib_dlsym(self, (uint32_t)mod,
+                                                                "sceAppInstUtilAppUnInstall");
+        }
+        log_line("UNINSTALL init: mod=0x%x init=%p uninstall=%p", mod, (void *)init_fn,
+                 (void *)uninstall_fn);
+    }
+    if (mod < 0)
+        return mod;
+    if (!init_fn || !uninstall_fn)
+        return -2;
+    int irc = init_fn();
+    if (irc < 0)
+    {
+        log_line("sceAppInstUtilInitialize failed rc=0x%08x", (unsigned)irc);
+        return irc;
+    }
+    int rc = uninstall_fn(title_id);
+    log_line("UNINSTALL %s rc=0x%08x", title_id, (unsigned)rc);
+    return rc;
+}
+
 static void handle_client(int fd)
 {
     struct timeval tv = {5, 0};
@@ -607,6 +655,27 @@ static void handle_client(int fd)
     {
         (void)send(fd, "BYE\n", 4, 0);
         g_quit = 1;
+        return;
+    }
+    if (strncmp(req, "UNINSTALL ", 10) == 0)
+    {
+        char tid[32] = "";
+        if (sscanf(req + 10, "%31s", tid) != 1 || !valid_title_id(tid))
+        {
+            (void)send(fd, "ERR bad title id\n", 17, 0);
+            return;
+        }
+        int rc = handle_uninstall(tid);
+        if (rc == 0)
+        {
+            (void)send(fd, "OK\n", 3, 0);
+        }
+        else
+        {
+            char reply[64];
+            int n = snprintf(reply, sizeof(reply), "ERR rc=0x%08x\n", (unsigned)rc);
+            (void)send(fd, reply, (size_t)n, 0);
+        }
         return;
     }
     if (strncmp(req, "MOUNT ", 6) == 0)
