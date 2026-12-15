@@ -771,6 +771,9 @@ class EditScreen final : public Screen
             toasts_.update(dt, feedback);
             return;
         }
+        // Keep animating the dialog's fade-out after it closes, so the overlay
+        // actually disappears when Cancel or Circle is pressed.
+        dialog_.update(dt);
 
         if (choose_game_file_) // asked for from the game list
         {
