@@ -66,7 +66,13 @@ std::vector<Target> known_targets()
         {"PPSA99169", "RetroArch", true, true, false, Feature::none, false,
          GameLibrary::retroarch}, // Multi-system (RetroArch)
         {"PPSA50011", "PS5X360", true, false, false, Feature::none, true,
-         GameLibrary::x360}, // Xbox 360
+         GameLibrary::x360}, // Xbox 360 (PS5X360)
+        {"PPSA83600", "TrinityX360", true, false, false, Feature::none, true,
+         GameLibrary::x360}, // Xbox 360 (TrinityX360)
+        {"PPSA50360", "PX360", true, false, false, Feature::none, true,
+         GameLibrary::x360}, // Xbox 360 (PX360)
+        {"PPSA93442", "XPS360", true, false, false, Feature::none, true,
+         GameLibrary::x360}, // Xbox 360 (XPS360 / Xenia Edge)
         {"PPSA98510", "SwanStationPS5", true, true, false, Feature::none, false,
          GameLibrary::psx}, // PlayStation (SwanStationPS5)
         {"PPSA99248", "PSSwanStation", true, true, false, Feature::none, false,
@@ -79,6 +85,10 @@ std::vector<Target> known_targets()
          GameLibrary::cyclestation}, // SNES / Super Famicom (JJBurtenshaw)
         {"PPSA98643", "TurboStation", true, true, false, Feature::none, false,
          GameLibrary::turbostation}, // PC Engine / TG-16 / CD (JJBurtenshaw)
+        {"PPSA98645", "MegaStation", true, true, false, Feature::none, false,
+         GameLibrary::megastation}, // Mega Drive / Sega CD / 32X (JJBurtenshaw)
+        {"PPSA98647", "RedStation", true, true, false, Feature::none, false,
+         GameLibrary::redstation}, // Virtual Boy (JJBurtenshaw)
         {"PPSA99922", "Snes9x PS5", true, false, false, Feature::none, true,
          GameLibrary::snes9x}, // SNES / Super Famicom (MisterTemaki)
         {"PPSA99921", "Genesis Plus GX PS5", true, false, false, Feature::none, true,
@@ -154,7 +164,8 @@ const char *default_badge_for_target(const std::string &target)
         return "ps2.png";
     if (target == "PPSA99008" || target == "PPSA99016")
         return "switch.png";
-    if (target == "PPSA50011")
+    if (target == "PPSA50011" || target == "PPSA83600" || target == "PPSA50360" ||
+        target == "PPSA93442")
         return "x360.png";
     if (target == "PPSA99764")
         return "gc.png";
@@ -168,8 +179,10 @@ const char *default_badge_for_target(const std::string &target)
         return "snes.png";
     if (target == "PPSA98643" || target == "PPSA99925")
         return "tg16.png";
-    if (target == "PPSA99921")
+    if (target == "PPSA99921" || target == "PPSA98645")
         return "genesis.png";
+    if (target == "PPSA98647")
+        return "nintendo.png";
     if (target == "PPSA99924")
         return "mame.png";
     if (target == "PPSA99927")

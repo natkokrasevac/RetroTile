@@ -588,7 +588,8 @@ BadgeStyle badge_for_target(const std::string &target)
         return {"PS2", "ps2.png", 0, 55, 145, false};
     if (target == "PPSA99008" || target == "PPSA99016")
         return {"SWITCH", "switch.png", 220, 16, 26, false};
-    if (target == "PPSA50011")
+    if (target == "PPSA50011" || target == "PPSA83600" || target == "PPSA50360" ||
+        target == "PPSA93442")
         return {"X360", "x360.png", 16, 124, 16, false};
     if (target == "PPSA99764")
         return {"GC", "gc.png", 91, 75, 154, false};
@@ -602,8 +603,10 @@ BadgeStyle badge_for_target(const std::string &target)
         return {"SNES", "snes.png", 96, 76, 164, false};
     if (target == "PPSA98643" || target == "PPSA99925")
         return {"PCE", "tg16.png", 214, 90, 28, false};
-    if (target == "PPSA99921")
+    if (target == "PPSA99921" || target == "PPSA98645")
         return {"GENESIS", "genesis.png", 24, 90, 178, false};
+    if (target == "PPSA98647")
+        return {"VB", "nintendo.png", 196, 24, 34, false};
     if (target == "PPSA99924")
         return {"ARCADE", "mame.png", 40, 44, 56, false};
     if (target == "PPSA99927")

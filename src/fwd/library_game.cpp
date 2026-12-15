@@ -42,6 +42,8 @@ std::string library_game_name(const std::string &target, const std::string &path
     case GameLibrary::ymirstation:
     case GameLibrary::cyclestation:
     case GameLibrary::turbostation:
+    case GameLibrary::megastation:
+    case GameLibrary::redstation:
     case GameLibrary::snes9x:
     case GameLibrary::genplus:
     case GameLibrary::fbneo:

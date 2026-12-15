@@ -42,6 +42,8 @@ enum class GameLibrary : std::uint8_t
     ymirstation,  // YmirStation (Sega Saturn)
     cyclestation, // CycleStation (SNES)
     turbostation, // TurboStation (PC Engine / TG-16)
+    megastation,  // MegaStation (Mega Drive / Genesis / Sega CD / 32X)
+    redstation,   // RedStation (Virtual Boy)
     snes9x,       // Snes9x PS5 (SNES)
     genplus,      // Genesis Plus GX PS5 (Mega Drive / Sega CD / SMS / GG)
     fbneo,        // FBNeo PS5 (Arcade)

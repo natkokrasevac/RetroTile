@@ -330,6 +330,8 @@ bool is_generic_rom_library(GameLibrary library)
     case GameLibrary::ymirstation:
     case GameLibrary::cyclestation:
     case GameLibrary::turbostation:
+    case GameLibrary::megastation:
+    case GameLibrary::redstation:
     case GameLibrary::snes9x:
     case GameLibrary::genplus:
     case GameLibrary::fbneo:
@@ -353,6 +355,10 @@ std::vector<std::string> rom_library_extensions(GameLibrary library)
         return {".sfc", ".smc", ".zip"};
     case GameLibrary::turbostation:
         return {".pce", ".sgx", ".chd", ".cue", ".m3u", ".zip"};
+    case GameLibrary::megastation:
+        return {".md", ".bin", ".gen", ".smd", ".32x", ".chd", ".cue", ".iso", ".m3u", ".zip"};
+    case GameLibrary::redstation:
+        return {".vb", ".vboy", ".zip"};
     case GameLibrary::snes9x:
         return {".sfc", ".smc", ".swc", ".fig", ".bs", ".st", ".zip", ".7z", ".gz"};
     case GameLibrary::genplus:
@@ -422,6 +428,21 @@ std::vector<LibraryGame> read_rom_library(GameLibrary library)
         append_usb_rel_dirs({"TurboStation/games", "TurboStation"}, roots);
         cover_roots.push_back("/data/TurboStation/covers");
         skip_bin_with_cue = true;
+        break;
+    case GameLibrary::megastation:
+        roots.push_back("/data/MegaStation/games");
+        append_station_usb_dirs("/data/MegaStation/MegaStation.ini",
+                                "/data/MegaStation/SwanStationPS5.ini", "md", roots);
+        append_usb_rel_dirs({"MegaStation/games", "MegaStation"}, roots);
+        cover_roots.push_back("/data/MegaStation/covers");
+        skip_bin_with_cue = true;
+        break;
+    case GameLibrary::redstation:
+        roots.push_back("/data/RedStation/games");
+        append_station_usb_dirs("/data/RedStation/RedStation.ini",
+                                "/data/RedStation/SwanStationPS5.ini", "vb", roots);
+        append_usb_rel_dirs({"RedStation/games", "RedStation"}, roots);
+        cover_roots.push_back("/data/RedStation/covers");
         break;
     case GameLibrary::snes9x:
         roots.push_back("/data/snes9x/roms");

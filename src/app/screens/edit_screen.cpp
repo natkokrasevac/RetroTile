@@ -415,7 +415,7 @@ class EditScreen final : public Screen
         const bool retroarch = current_target().library == GameLibrary::retroarch;
         if (x360)
         {
-            x360_install_ = find_x360_install(context.settings.forwarders_root);
+            x360_install_ = find_x360_install(context.settings.forwarders_root, forwarder_.target);
             games_ = read_x360_library(x360_install_, x360_game_paths(x360_install_));
         }
         else if (eden)

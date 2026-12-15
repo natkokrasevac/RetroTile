@@ -32,9 +32,10 @@ namespace fwd
 
 inline constexpr char kX360TitleId[] = "PPSA50011";
 
-// Where PS5X360 is installed (its /app0); empty when it is not found. Looks
-// in forwarders_root/PPSA50011, then in every folder of forwarders_root.
-std::string find_x360_install(const std::string &forwarders_root);
+// Where an Xbox 360 emulator is installed (its /app0); empty when not found.
+// Looks in forwarders_root/<title_id>, then in every folder of forwarders_root.
+std::string find_x360_install(const std::string &forwarders_root,
+                              const std::string &title_id = kX360TitleId);
 
 // The folders PS5X360 scans, as it names them (/app0/... for its install).
 std::vector<std::string> x360_game_paths(const std::string &install);

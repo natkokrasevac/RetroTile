@@ -286,16 +286,17 @@ class Scanner
 
 } // namespace
 
-std::string find_x360_install(const std::string &forwarders_root)
+std::string find_x360_install(const std::string &forwarders_root, const std::string &title_id)
 {
-    const auto is_x360 = [](const std::string &folder)
+    const std::string want = title_id.empty() ? std::string(kX360TitleId) : title_id;
+    const auto is_x360 = [&want](const std::string &folder)
     {
         const std::string text = read_text(folder + "/sce_sys/param.json");
         json::Value document;
         return !text.empty() && json::parse(text, document) && document.is_object() &&
-               document.get("titleId").as_string() == kX360TitleId;
+               document.get("titleId").as_string() == want;
     };
-    const std::string usual = forwarders_root + "/" + kX360TitleId;
+    const std::string usual = forwarders_root + "/" + want;
     if (is_x360(usual))
         return usual;
     for (const Entry &entry : list(forwarders_root))
@@ -319,15 +320,42 @@ std::vector<std::string> x360_game_paths(const std::string &install)
     // install carries a list.
     if (!install.empty())
     {
-        const std::string text = read_text(install + "/assets/game_paths.txt");
-        std::size_t start = 0;
-        while (start < text.size())
+        for (const char *rel : {"/assets/game_paths.txt", "/game_paths.txt"})
         {
-            std::size_t end = text.find('\n', start);
-            if (end == std::string::npos)
-                end = text.size();
-            add(text.substr(start, end - start));
-            start = end + 1;
+            const std::string text = read_text(install + rel);
+            std::size_t start = 0;
+            while (start < text.size())
+            {
+                std::size_t end = text.find('\n', start);
+                if (end == std::string::npos)
+                    end = text.size();
+                add(text.substr(start, end - start));
+                start = end + 1;
+            }
+        }
+        // XPS360 (PPSA93442) stores games in /data/xps360/games plus external
+        // folders in /data/xps360/launcher/known_games.txt and library.txt.
+        if (install.find("PPSA93442") != std::string::npos)
+        {
+            add("/data/xps360/games");
+            for (const char *list_file :
+                 {"/data/xps360/launcher/known_games.txt", "/data/xps360/launcher/library.txt"})
+            {
+                const std::string text = read_text(list_file);
+                std::size_t start = 0;
+                while (start < text.size())
+                {
+                    std::size_t end = text.find('\n', start);
+                    if (end == std::string::npos)
+                        end = text.size();
+                    std::string line = text.substr(start, end - start);
+                    const std::size_t tab = line.find('\t');
+                    if (tab != std::string::npos)
+                        line.resize(tab);
+                    add(line);
+                    start = end + 1;
+                }
+            }
         }
     }
     return paths;
