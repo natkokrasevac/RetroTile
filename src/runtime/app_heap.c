@@ -29,7 +29,7 @@ int sceLibcMspacePosixMemalign(void *mspace, void **address, size_t alignment, s
 size_t sceLibcMspaceMallocUsableSize(const void *address);
 
 /* Fixed, process-lifetime heap: do not unmap underneath late C++ destructors. */
-#define HUI_HEAP_SIZE (128u * 1024u * 1024u)
+#define HUI_HEAP_SIZE (256u * 1024u * 1024u)
 
 static atomic_int hui_heap_state;
 static void *hui_heap_base;

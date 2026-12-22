@@ -143,19 +143,24 @@ int main()
     // (shared with its launcher), bringing over a copy left in download0 once.
     const std::string legacy_root = paths::download_root() + "/ps5fwdgen";
     const std::string data_root =
-        elevated == elevation::Status::ok ? std::string("/data/forwarder-manager") : legacy_root;
+        elevated == elevation::Status::ok ? std::string("/data/retrotile") : legacy_root;
     sys::log("[FWD] storage dir=%d %s", save::ensure_directory(data_root) ? 1 : 0,
              data_root.c_str());
     {
         std::string current, old_settings;
-        if (data_root != legacy_root && !save::read_file(data_root + "/settings.txt", &current) &&
-            save::read_file(legacy_root + "/settings.txt", &old_settings))
-            sys::log("[FWD] settings moved from download0: %d",
-                     save::write_atomic(data_root + "/settings.txt", old_settings).empty() ? 1 : 0);
+        if (data_root != legacy_root && !save::read_file(data_root + "/settings.txt", &current))
+        {
+            if (save::read_file("/data/forwarder-manager/settings.txt", &old_settings))
+                sys::log("[FWD] settings migrated from /data/forwarder-manager: %d",
+                         save::write_atomic(data_root + "/settings.txt", old_settings).empty() ? 1 : 0);
+            else if (save::read_file(legacy_root + "/settings.txt", &old_settings))
+                sys::log("[FWD] settings moved from download0: %d",
+                         save::write_atomic(data_root + "/settings.txt", old_settings).empty() ? 1 : 0);
+        }
     }
     // Forwarder tiles need a launcher payload; start the built-in one if
     // nothing serves them yet (see platform/launcher_inject.hpp).
-    launcher::ensure_running(paths::assets() + "/launcher/fwd-launcher.elf");
+    launcher::ensure_running(paths::assets() + "/launcher/tile-launcher.elf");
     const std::string assets = paths::assets();
 
     // Dev-only: exercise the real write path on hardware when triggered.

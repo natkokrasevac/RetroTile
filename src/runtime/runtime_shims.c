@@ -113,6 +113,15 @@ int mkstemp(char *template_name)
     return mkstemps(template_name, 0);
 }
 
+#include <time.h>
+
+extern struct tm *localtime_s(const time_t *timep, struct tm *result);
+
+struct tm *localtime_r(const time_t *timep, struct tm *result)
+{
+    return localtime_s(timep, result);
+}
+
 int isatty(int descriptor)
 {
     (void)descriptor;

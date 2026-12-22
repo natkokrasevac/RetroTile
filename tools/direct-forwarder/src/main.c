@@ -66,7 +66,7 @@ static void fail(const char *message)
     log_line("FAILED: %s", message);
     static struct notification request;
     memset(&request, 0, sizeof(request));
-    (void)snprintf(request.message, sizeof(request.message), "DirectFwd: %s", message);
+    (void)snprintf(request.message, sizeof(request.message), "RetroTile: %s", message);
     (void)sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
     close_app();
 }
@@ -180,7 +180,9 @@ static int ensure_daemon_running(void)
     if (daemon_command("PING\n", reply, sizeof(reply), 1) && strcmp(reply, "PONG") == 0)
         return 1;
 
-    int efd = open("/app0/direct-daemon.elf", O_RDONLY);
+    int efd = open("/app0/tile-daemon.elf", O_RDONLY);
+    if (efd < 0)
+        efd = open("/app0/direct-daemon.elf", O_RDONLY);
     if (efd < 0)
         return 0;
     size_t cap = 256 * 1024;
@@ -245,7 +247,7 @@ int main(void)
         if (!read_own_title_id(title_id, sizeof(title_id)))
             fail("cannot read titleId from param.json");
         if (!ensure_daemon_running())
-            fail("direct-daemon not running (is elfldr on 9021?)");
+            fail("tile-daemon not running (is elfldr on 9021?)");
 
         char cmd[128];
         char reply[256];
@@ -255,6 +257,26 @@ int main(void)
             char msg[300];
             (void)snprintf(msg, sizeof(msg), "mount failed: %s", reply[0] ? reply : "no reply");
             fail(msg);
+        }
+        if (strcmp(config.target, "PPSA99021") == 0)
+        {
+            const char *rom_path = NULL;
+            if (config.argc >= 2 && strcmp(config.argv[0], "--rom") == 0)
+                rom_path = config.argv[1];
+            else if (config.argc >= 1 && config.argv[0][0] != '\0')
+                rom_path = config.argv[0];
+            if (rom_path != NULL && rom_path[0] != '\0')
+            {
+                char lcmd[768];
+                (void)snprintf(lcmd, sizeof(lcmd), "MARIACHII_LAUNCH %s %s\n", title_id, rom_path);
+                if (!daemon_command(lcmd, reply, sizeof(reply), 5) || strcmp(reply, "OK") != 0)
+                {
+                    char msg[300];
+                    (void)snprintf(msg, sizeof(msg), "mariachii launch.txt failed: %s",
+                                   reply[0] ? reply : "no reply");
+                    fail(msg);
+                }
+            }
         }
         exec_path = "/app0/emu/eboot.bin";
     }

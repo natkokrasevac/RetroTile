@@ -20,6 +20,7 @@
 #include <netinet/in.h>
 #include <ps5/kernel.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -38,8 +39,8 @@
 
 #define DIRECT_DAEMON_PORT 10201
 #define ELFLDR_PORT 9021
-#define LOG_DIR "/data/forwarder-manager"
-#define LOG_PATH LOG_DIR "/direct-daemon.log"
+#define LOG_DIR "/data/retrotile"
+#define LOG_PATH LOG_DIR "/tile-daemon.log"
 #define LAPY_SERVICE_PATH LOG_DIR "/lapy-service.elf"
 #define LAPY_BOOT_STAMP LOG_DIR "/lapy-service.boot"
 #define MAX_SESSIONS 8
@@ -61,6 +62,7 @@ typedef struct
     int mount_count;
     int miss_ticks;
     time_t mounted_at;
+    char cleanup_file[PATH_MAX_LEN];
 } MountSession;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -268,6 +270,14 @@ static bool unmount_session_locked(MountSession *s, const char *reason)
     }
     if (remaining == 0)
     {
+        if (s->cleanup_file[0] != '\0')
+        {
+            if (unlink(s->cleanup_file) == 0 || errno == ENOENT)
+                log_line("cleanup %s (%s): unlinked %s", s->title_id, reason, s->cleanup_file);
+            else
+                log_line("cleanup %s (%s): unlink(%s) failed errno=%d", s->title_id, reason,
+                         s->cleanup_file, errno);
+        }
         log_line("unmount %s (%s): all mounts cleared", s->title_id, reason);
         memset(s, 0, sizeof(*s));
         return true;
@@ -625,13 +635,162 @@ static int handle_uninstall(const char *title_id)
     return rc;
 }
 
+static volatile int g_reload_pending = 0;
+
+static pid_t find_pid_by_name(const char *name)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return -1;
+    char *buf = (char *)malloc(sz);
+    if (!buf)
+        return -1;
+    pid_t found = -1;
+    if (sysctl(mib, 4, buf, &sz, NULL, 0) == 0)
+    {
+        for (size_t off = 0; off + sizeof(struct kinfo_proc) <= sz;)
+        {
+            const struct kinfo_proc *ki = (const struct kinfo_proc *)(buf + off);
+            if (ki->ki_structsize <= 0)
+                break;
+            off += (size_t)ki->ki_structsize;
+            if (ki->ki_pid <= 1 || ki->ki_stat == SZOMB)
+                continue;
+            if (strcmp(ki->ki_comm, name) == 0)
+            {
+                found = ki->ki_pid;
+                break;
+            }
+        }
+    }
+    free(buf);
+    return found;
+}
+
+static bool is_title_running(const char *tid)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0)
+        return false;
+    char *buf = (char *)malloc(sz);
+    if (!buf)
+        return false;
+    bool running = false;
+    const size_t tlen = strlen(tid);
+    if (sysctl(mib, 4, buf, &sz, NULL, 0) == 0)
+    {
+        for (size_t off = 0; off + sizeof(struct kinfo_proc) <= sz;)
+        {
+            const struct kinfo_proc *ki = (const struct kinfo_proc *)(buf + off);
+            if (ki->ki_structsize <= 0)
+                break;
+            off += (size_t)ki->ki_structsize;
+            if (ki->ki_pid <= 1 || ki->ki_stat == SZOMB)
+                continue;
+            char app_info[256] = {};
+            if (sceKernelGetAppInfo(ki->ki_pid, app_info) != 0)
+                continue;
+            for (size_t i = 0; i + tlen < sizeof(app_info); ++i)
+            {
+                if (memcmp(app_info + i, tid, tlen) == 0 && app_info[i + tlen] == '\0')
+                {
+                    running = true;
+                    break;
+                }
+            }
+            if (running)
+                break;
+        }
+    }
+    free(buf);
+    return running;
+}
+
+static void *reload_shellui_thread(void *arg)
+{
+    (void)arg;
+    log_line("RELOAD_SHELLUI: waiting for PPSA99940 to exit...");
+    for (int i = 0; i < 600 && !g_quit; ++i)
+    {
+        if (!is_title_running("PPSA99940"))
+            break;
+        usleep(500 * 1000);
+    }
+    if (!g_quit)
+    {
+        usleep(500 * 1000);
+        pid_t spid = find_pid_by_name("SceShellUI");
+        if (spid > 1)
+        {
+            log_line("RELOAD_SHELLUI: restarting SceShellUI (pid=%d)", (int)spid);
+            (void)kill(spid, SIGKILL);
+        }
+    }
+    g_reload_pending = 0;
+    return NULL;
+}
+
+static void schedule_shellui_reload(void)
+{
+    if (__sync_lock_test_and_set(&g_reload_pending, 1) != 0)
+        return;
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&th, &attr, reload_shellui_thread, NULL) != 0)
+        g_reload_pending = 0;
+    pthread_attr_destroy(&attr);
+}
+
+static bool handle_mariachii_launch(const char *title_id, const char *rom_path, char *err,
+                                    size_t err_size)
+{
+    static const char *kLaunchDir = "/data/mariachii";
+    static const char *kLaunchPath = "/data/mariachii/launch.txt";
+
+    (void)mkdir(kLaunchDir, 0777);
+    int fd = open(kLaunchPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0)
+    {
+        snprintf(err, err_size, "open launch.txt failed errno=%d", errno);
+        return false;
+    }
+    size_t len = strlen(rom_path);
+    ssize_t w1 = write(fd, rom_path, len);
+    ssize_t w2 = write(fd, "\n", 1);
+    int we = errno;
+    close(fd);
+    if (w1 != (ssize_t)len || w2 != 1)
+    {
+        snprintf(err, err_size, "write launch.txt failed errno=%d", we);
+        return false;
+    }
+
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < MAX_SESSIONS; ++i)
+    {
+        if (g_sessions[i].active && strcmp(g_sessions[i].title_id, title_id) == 0)
+        {
+            snprintf(g_sessions[i].cleanup_file, sizeof(g_sessions[i].cleanup_file), "%s",
+                     kLaunchPath);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    log_line("MARIACHII_LAUNCH %s -> %s", title_id, rom_path);
+    return true;
+}
+
 static void handle_client(int fd)
 {
     struct timeval tv = {5, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    char req[256];
+    char req[1024];
     size_t got = 0;
     while (got + 1 < sizeof(req))
     {
@@ -649,6 +808,12 @@ static void handle_client(int fd)
     if (strcmp(req, "PING") == 0)
     {
         (void)send(fd, "PONG\n", 5, 0);
+        return;
+    }
+    if (strcmp(req, "RELOAD_SHELLUI") == 0)
+    {
+        schedule_shellui_reload();
+        (void)send(fd, "OK\n", 3, 0);
         return;
     }
     if (strcmp(req, "QUIT") == 0)
@@ -690,6 +855,39 @@ static void handle_client(int fd)
         }
         char err[256] = "";
         if (handle_mount(tid, target, err, sizeof(err)))
+        {
+            (void)send(fd, "OK\n", 3, 0);
+        }
+        else
+        {
+            char reply[300];
+            int n = snprintf(reply, sizeof(reply), "ERR %s\n", err);
+            (void)send(fd, reply, (size_t)n, 0);
+        }
+        return;
+    }
+    if (strncmp(req, "MARIACHII_LAUNCH ", 17) == 0)
+    {
+        const char *p = req + 17;
+        const char *sp = strchr(p, ' ');
+        if (!sp || sp == p || (size_t)(sp - p) >= 32)
+        {
+            (void)send(fd, "ERR bad arguments\n", 18, 0);
+            return;
+        }
+        char tid[32];
+        memcpy(tid, p, (size_t)(sp - p));
+        tid[sp - p] = '\0';
+        const char *rom_path = sp + 1;
+        while (*rom_path == ' ')
+            ++rom_path;
+        if (!valid_title_id(tid) || *rom_path == '\0')
+        {
+            (void)send(fd, "ERR bad arguments\n", 18, 0);
+            return;
+        }
+        char err[256] = "";
+        if (handle_mariachii_launch(tid, rom_path, err, sizeof(err)))
         {
             (void)send(fd, "OK\n", 3, 0);
         }
@@ -821,10 +1019,10 @@ static void stop_existing_daemon(void)
 
 int main(void)
 {
-    (void)sceKernelSetProcessName("fwd-direct-daemon");
+    (void)sceKernelSetProcessName("retrotile-daemon");
     (void)mkdir(LOG_DIR, 0777);
     g_log_fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0666);
-    log_line("=== direct-daemon starting (pid=%d) ===", (int)getpid());
+    log_line("=== tile-daemon starting (pid=%d) ===", (int)getpid());
 
     stop_existing_daemon();
     ensure_lapy_service_once_per_boot();
@@ -875,7 +1073,7 @@ int main(void)
         unmount_session_locked(&g_sessions[i], "daemon quit");
     pthread_mutex_unlock(&g_lock);
 
-    log_line("=== direct-daemon stopped ===");
+    log_line("=== tile-daemon stopped ===");
     if (g_log_fd >= 0)
         close(g_log_fd);
     return 0;
