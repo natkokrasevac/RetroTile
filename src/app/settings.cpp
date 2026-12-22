@@ -83,6 +83,14 @@ Settings Settings::load(const std::string &path)
             settings.direct_launch = to_bool(value);
         else if (key == "icon_badge")
             settings.icon_badge = to_bool(value);
+        else if (key == "ra_username")
+            settings.ra_username = std::string(value);
+        else if (key == "ra_api_key")
+            settings.ra_api_key = std::string(value);
+        else if (key == "ra_hardcore_only")
+            settings.ra_hardcore_only = to_bool(value);
+        else if (key == "ra_native_toasts")
+            settings.ra_native_toasts = to_bool(value);
     }
     if (settings.steamgriddb_key.empty())
         settings.steamgriddb_key = kBuiltinSteamGridDbKey;
@@ -104,6 +112,12 @@ std::string Settings::save(const std::string &path) const
     text += std::string("convert_audio_online=") + (convert_audio_online ? "1" : "0") + "\n";
     text += std::string("direct_launch=") + (direct_launch ? "1" : "0") + "\n";
     text += std::string("icon_badge=") + (icon_badge ? "1" : "0") + "\n";
+    if (!ra_username.empty())
+        text += "ra_username=" + ra_username + "\n";
+    if (!ra_api_key.empty())
+        text += "ra_api_key=" + ra_api_key + "\n";
+    text += std::string("ra_hardcore_only=") + (ra_hardcore_only ? "1" : "0") + "\n";
+    text += std::string("ra_native_toasts=") + (ra_native_toasts ? "1" : "0") + "\n";
     return hui::save::write_atomic(path, text);
 }
 

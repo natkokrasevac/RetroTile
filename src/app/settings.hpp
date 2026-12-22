@@ -29,6 +29,12 @@ struct Settings
     bool direct_launch = true;
     // Stamp a PS1/PS2/Switch/X360/GC corner badge onto new tile icons.
     bool icon_badge = true;
+    // RetroAchievements settings (optional: username & token are auto-detected
+    // from installed emulators like PS5SX2 / RetroArch / PSSwanStation).
+    std::string ra_username;
+    std::string ra_api_key;
+    bool ra_hardcore_only = false;
+    bool ra_native_toasts = true;
 
     static Settings load(const std::string &path);
     // Empty on success, else why the file could not be written.
