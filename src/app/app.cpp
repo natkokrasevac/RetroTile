@@ -14,6 +14,7 @@
 #include "platform/ps5/system.hpp"
 #include "ui/components/component.hpp"
 #include "ui/glyphs.hpp"
+#include "web/web_server.hpp"
 
 #include <cstddef>
 #include <span>
@@ -67,7 +68,7 @@ App::App(const hui::ui::Fonts &fonts, hui::gfx::Renderer &renderer, std::string 
     context_->music = music_.get();
     context_->data_root = std::move(data_root);
     context_->app_template_root = paths::assets() + "/forwarder-template";
-    context_->direct_template_root = paths::assets() + "/direct-forwarder-template";
+    context_->direct_template_root = paths::assets() + "/tile-template";
     context_->settings = Settings::load(context_->data_root + "/settings.txt");
     if (elevated)
     {
@@ -76,6 +77,18 @@ App::App(const hui::ui::Fonts &fonts, hui::gfx::Renderer &renderer, std::string 
             upgrade_forwarders(context_->settings.forwarders_root, context_->app_template_root,
                                context_->direct_template_root);
         hui::sys::log("[FWD] forwarders upgraded: %d", upgraded);
+        sync_all_tile_logos(context_->settings.forwarders_root);
+        web_ = std::make_unique<WebServer>();
+        WebServerConfig wcfg;
+        wcfg.forwarders_root = context_->settings.forwarders_root;
+        wcfg.app_template_root = context_->app_template_root;
+        wcfg.direct_template_root = context_->direct_template_root;
+        wcfg.steamgriddb_key = context_->settings.steamgriddb_key;
+        wcfg.direct_launch = context_->settings.direct_launch;
+        wcfg.icon_badge = context_->settings.icon_badge;
+        wcfg.preferred_port = 9096;
+        if (web_->start(wcfg))
+            context_->web_url = web_->url();
     }
     // One fixed dark theme for the whole app (the Aurora design language);
     // the SteamGridDB key and theme are not user-editable.
@@ -164,6 +177,8 @@ void App::update(const hui::InputFrame &input, float dt)
     clock_ += dt;
     apply_navigation();
     Context &context = *context_;
+    if (web_)
+        context.web_revision = web_->revision();
     if (!stack_->screens.empty())
         stack_->screens.back()->update(context, input, dt, feedback_);
     apply_navigation();

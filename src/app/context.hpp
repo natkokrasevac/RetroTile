@@ -29,12 +29,14 @@ struct Context
     hui::gfx::Renderer &renderer;
     hui::ui::Theme theme;
     Settings settings;
-    std::string data_root;            // /data/forwarder-manager (download0 if not elevated)
+    std::string data_root;            // /data/retrotile (download0 if not elevated)
     std::string app_template_root;    // <app>/assets/forwarder-template
     std::string direct_template_root; // <app>/assets/direct-forwarder-template
     bool elevated = false;         // /data is reachable (Lapy said yes)
     std::string elevation_status;
     std::string version;
+    std::string web_url; // e.g. http://192.168.1.164:9096 when Web Dashboard is running
+    std::uint64_t web_revision = 0; // bumped whenever Web Dashboard mutates a tile
     bool settings_changed = false; // main.cpp re-reads input settings
     bool theme_changed = false;    // the app restyles every screen
     bool quit = false;

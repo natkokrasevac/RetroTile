@@ -30,7 +30,7 @@ PS5_OPENGL_PREFIX ?=
 OPENGL_SDK := .deps/ps5-opengl/current
 override APP_DEFINITIONS := $(strip GL_GLEXT_PROTOTYPES=1 $(APP_DEFINITIONS))
 override APP_INCLUDE_PATHS := $(strip src external/ps5-forwarder-format/include $(OPENGL_SDK)/include $(APP_INCLUDE_PATHS))
-override APP_STATIC_ARCHIVES := $(strip .deps/ps5-opengl/libps5opengl-group.a $(APP_STATIC_ARCHIVES))
+override APP_STATIC_ARCHIVES := $(strip .deps/ps5-opengl/libps5opengl-group.a .deps/pacbrew/v0.40.2/sysroot/user/homebrew/lib/libsqlite3.a $(APP_STATIC_ARCHIVES))
 override APP_IMPORT_STUBS := $(strip $(OPENGL_SDK)/lib/libSceAgc.so \
 	$(OPENGL_SDK)/lib/libSceAgcDriver.so $(APP_IMPORT_STUBS))
 override APP_WRAP_SYMBOLS := $(strip sceSystemServiceHideSplashScreen \
@@ -99,11 +99,12 @@ RUNTIME_INPUTS := tools/rebuild-libc.sh tools/build-host-tools.sh tools/ninja-bu
 # sources inside the submodule (then commit them there).
 FWD_STD := external/ps5-forwarder-format
 PAYLOAD_SDK := $(CURDIR)/.deps/native/ps5-payload-sdk
-LAUNCHER_ELF := assets/launcher/fwd-launcher.elf
+LAUNCHER_ELF := assets/launcher/tile-launcher.elf
 FORWARDER_EBOOT := assets/forwarder-template/eboot.bin
-DIRECT_FORWARDER_EBOOT := assets/direct-forwarder-template/eboot.bin
-DIRECT_DAEMON_ELF := assets/direct-forwarder-template/direct-daemon.elf
-DIRECT_LAPY_SERVICE_ELF := assets/direct-forwarder-template/lapy-service.elf
+DIRECT_FORWARDER_EBOOT := assets/tile-template/eboot.bin
+DIRECT_DAEMON_ELF := assets/tile-template/tile-daemon.elf
+DIRECT_LAPY_SERVICE_ELF := assets/tile-template/lapy-service.elf
+AT9_HELPER_ELF := assets/at9-helper/at9-enc.elf
 
 $(LAUNCHER_ELF): $(FWD_STD)/template/launcher.elf
 	@mkdir -p $(dir $@)
@@ -121,15 +122,20 @@ $(DIRECT_FORWARDER_EBOOT): $(RUNTIME) tools/direct-forwarder/src/main.c tools/di
 		APP_DEFINITIONS= APP_STATIC_ARCHIVES= APP_IMPORT_STUBS= APP_WRAP_SYMBOLS= \
 		APP_RUNTIME_MODULES= APP_ROOT_FILES= APP_LAPY_HELPER=0 PACBREW_PACKAGES= \
 		bash tools/build.sh Folder >/dev/null
-	@mkdir -p assets/direct-forwarder-template/sce_module
+	@mkdir -p assets/tile-template/sce_module
 	@cp dist/PPSA99101/eboot.bin $@
-	@cp dist/PPSA99101/sce_module/libc.prx assets/direct-forwarder-template/sce_module/libc.prx
+	@cp dist/PPSA99101/sce_module/libc.prx assets/tile-template/sce_module/libc.prx
 	@rm -rf dist/PPSA99101 dist/PPSA99101.zip
 
 $(DIRECT_DAEMON_ELF): tools/direct-forwarder/daemon/main.c
 	@printf '%s\n' '==> [direct] Building the zero-copy nullfs mount daemon'
 	@mkdir -p $(dir $@)
 	@$(PAYLOAD_SDK)/bin/prospero-clang -Wall -Wextra -Werror -O2 -o $@ $< -lkernel_sys -lSceUserService
+
+$(AT9_HELPER_ELF): tools/at9-helper/main.cpp
+	@printf '%s\n' '==> [at9] Building the native ATRAC9 encoder helper'
+	@mkdir -p $(dir $@)
+	@$(PAYLOAD_SDK)/bin/prospero-clang++ -std=c++20 -Wall -Wextra -Werror -O2 -o $@ $< -lkernel_sys
 
 $(DIRECT_LAPY_SERVICE_ELF):
 	@printf '%s\n' '==> [direct] Building the resident Lapy wildcard service daemon'
@@ -183,7 +189,7 @@ doctor:
 	@printf '%s\n' '==> [doctor] Checking the Linux/WSL host without changing it'
 	@bash tools/doctor.sh
 
-test: test-unit test-integration test-elevation test-update-check test-self-update test-rom-name test-settings test-features test-x360-library test-psx-library test-eden-library test-youtube test-at9-trim test-mp4-aac
+test: test-unit test-integration test-elevation test-update-check test-self-update test-rom-name test-settings test-features test-x360-library test-psx-library test-eden-library test-youtube test-at9-trim test-mp4-aac test-trophy2
 
 .PHONY: app-assets
 # Rebuild the app's own sce_sys presentation assets (icon0.png, pic0.dds,
@@ -216,6 +222,15 @@ test-update-check:
 		tests/test_update_check.cpp $(HOST_TEST_LDFLAGS) -o build/tests/test_update_check
 	@build/tests/test_update_check
 	@printf '%s\n' 'Update-check version, parsing and decision checks passed.'
+test-trophy2:
+	@mkdir -p build/tests
+	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -c src/fwd/image.cpp -o build/tests/image_nosan.o
+	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
+		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_trophy2.cpp \
+		src/trophy2/trophy2.cpp src/ra/retroachievements.cpp src/core/json.cpp \
+		build/tests/image_nosan.o $(HOST_TEST_LDFLAGS) -o build/tests/test_trophy2
+	@build/tests/test_trophy2
+
 test-features:
 	@mkdir -p build/tests
 	@$(HOST_CC) -Iexternal/ps5-forwarder-format/include -c external/ps5-forwarder-format/src/psfwd.c \
@@ -243,7 +258,7 @@ test-psx-library:
 		-o build/tests/psfwd.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_psx_library.cpp \
-		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/crux2_library.cpp src/fwd/retroarch_library.cpp src/fwd/rom_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp \
+		src/fwd/psx_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/porpoise_library.cpp src/fwd/crux2_library.cpp src/fwd/retroarch_library.cpp src/fwd/rom_library.cpp src/fwd/x360_library.cpp src/fwd/library_game.cpp src/fwd/eden_library.cpp src/fwd/ecam_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/psfwd.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_psx_library
 	@build/tests/test_psx_library
@@ -258,7 +273,7 @@ test-eden-library:
 		-o build/tests/eden-image.o
 	@$(HOST_CXX) $(HOST_TEST_CXXFLAGS) -Isrc -Iexternal/ps5-forwarder-format/include -g \
 		-fsanitize=address,undefined -fno-sanitize-recover=all tests/test_eden_library.cpp \
-		src/fwd/crux2_library.cpp src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/retroarch_library.cpp src/fwd/rom_library.cpp src/fwd/x360_library.cpp \
+		src/fwd/crux2_library.cpp src/fwd/ecam_library.cpp src/fwd/eden_library.cpp src/fwd/library_game.cpp src/fwd/porpoise_library.cpp src/fwd/ps2_library.cpp src/fwd/psswan_library.cpp src/fwd/psx_library.cpp src/fwd/retroarch_library.cpp src/fwd/rom_library.cpp src/fwd/x360_library.cpp \
 		src/fwd/forwarder.cpp src/fwd/store.cpp src/core/json.cpp build/tests/eden-psfwd.o build/tests/eden-image.o \
 		$(HOST_TEST_LDFLAGS) -o build/tests/test_eden_library
 	@build/tests/test_eden_library
@@ -366,7 +381,7 @@ $(RUNTIME): $(RUNTIME_INPUTS)
 	@printf '%s\n' '==> [libc] Generating the missing or outdated runtime'
 	@bash tools/rebuild-libc.sh
 
-app: $(RUNTIME) opengl $(LAUNCHER_ELF) $(FORWARDER_EBOOT) $(DIRECT_FORWARDER_EBOOT) $(DIRECT_DAEMON_ELF) $(DIRECT_LAPY_SERVICE_ELF)
+app: $(RUNTIME) opengl $(LAUNCHER_ELF) $(FORWARDER_EBOOT) $(DIRECT_FORWARDER_EBOOT) $(DIRECT_DAEMON_ELF) $(DIRECT_LAPY_SERVICE_ELF) $(AT9_HELPER_ELF)
 	@printf '%s\n' '==> [app] Compiling, linking, signing, and assembling the app folder'
 	@bash tools/build.sh Folder
 

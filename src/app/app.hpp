@@ -24,6 +24,7 @@ namespace fwd
 {
 
 class Screen;
+class WebServer;
 struct Context;
 
 // One frame as the screens draw it, back to front.
@@ -74,6 +75,7 @@ class App
 
     std::unique_ptr<Context> context_;
     std::unique_ptr<PreviewMusic> music_;
+    std::unique_ptr<WebServer> web_;
     std::unique_ptr<Stack> stack_;
     hui::ui::Feedback feedback_;
     Frame frame_;

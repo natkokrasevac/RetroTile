@@ -229,6 +229,11 @@ class HomeScreen final : public Screen
     {
         clock_ += dt;
         age_ += dt;
+        if (last_web_rev_ != context.web_revision)
+        {
+            last_web_rev_ = context.web_revision;
+            enter(context);
+        }
         if (!context.pending_toast_title.empty())
         {
             toasts_.push(context.pending_toast_kind, std::move(context.pending_toast_title),
@@ -435,11 +440,16 @@ class HomeScreen final : public Screen
                 list.rounded_rect({x, 104.0f, w, 4.0f}, 2.0f, accent);
             x += w + 44.0f;
         }
-        char count[64];
-        (void)std::snprintf(count, sizeof(count), "%zu forwarder%s", forwarders_.size(),
-                            forwarders_.size() == 1 ? "" : "s");
+        char count[160];
+        if (!context.web_url.empty())
+            (void)std::snprintf(count, sizeof(count), "%s  \xC2\xB7  %zu tile%s",
+                                context.web_url.c_str(), forwarders_.size(),
+                                forwarders_.size() == 1 ? "" : "s");
+        else
+            (void)std::snprintf(count, sizeof(count), "%zu tile%s", forwarders_.size(),
+                                forwarders_.size() == 1 ? "" : "s");
         hui::ui::text(list, fonts.regular, count, hui::gfx::kVirtualWidth - kMargin, baseline,
-                      26.0f, kWhite.with_alpha(0.8f), hui::gfx::Align::right);
+                      24.0f, kWhite.with_alpha(0.78f), hui::gfx::Align::right);
         list.pop_opacity();
     }
 
@@ -485,7 +495,7 @@ class HomeScreen final : public Screen
         {
             hui::ui::text(list, fonts.semibold, "NEW", x, 236, 20, accent, hui::gfx::Align::left,
                           4.0f);
-            hui::ui::text(list, fonts.display, "Create a forwarder", x - 4, 320, 76, kWhite);
+            hui::ui::text(list, fonts.display, "Create a tile", x - 4, 320, 76, kWhite);
             hui::ui::paragraph(list, fonts.regular,
                                "Make a home-screen tile that launches an app with a ROM. "
                                "Pick a target, a ROM file and tile art.",
@@ -553,7 +563,7 @@ class HomeScreen final : public Screen
             const std::string sys = active_tab_ == 0
                                         ? std::string("any system")
                                         : systems_[static_cast<std::size_t>(active_tab_ - 1)];
-            hui::ui::text(list, fonts.regular, "No forwarders for " + sys + " yet — press Create",
+            hui::ui::text(list, fonts.regular, "No tiles for " + sys + " yet — press Create",
                           kMargin + kCard + kCardGap + 24.0f, kShelfY + kCard * 0.5f, 26.0f,
                           kWhite.with_alpha(0.65f));
         }
@@ -599,7 +609,7 @@ class HomeScreen final : public Screen
     {
         (void)overlay;
         const hui::ui::Theme &theme = context.theme;
-        hui::ui::text(scene.list, context.fonts.display, "Forwarder Manager", 96, 150, 48, kWhite);
+        hui::ui::text(scene.list, context.fonts.display, "RetroTile", 96, 150, 48, kWhite);
         hui::ui::text(scene.list, context.fonts.semibold, "No access to /data/homebrew", 96, 360,
                       34, theme.danger);
         hui::ui::paragraph(scene.list, context.fonts.regular,
@@ -639,6 +649,7 @@ class HomeScreen final : public Screen
     hui::ui::SpringRect ring_;
     hui::ui::Pulse nudge_;
     float nudge_direction_ = 0.0f;
+    std::uint64_t last_web_rev_ = 0;
     mutable hui::ui::ToastStack toasts_;
 };
 
