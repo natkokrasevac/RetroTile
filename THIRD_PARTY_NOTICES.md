@@ -19,6 +19,8 @@
 | [ArkSama/PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon) | Original Lapy project and owned-root design |
 | [mpereiraesaa/PS5-Lapy-JB-Daemon](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon) | Exact-title one-shot helper and cooperative elevation protocol |
 | [Thealexbarney/LibAtrac9](https://github.com/Thealexbarney/LibAtrac9) | Software ATRAC9 decoder (MIT) vendored in `src/third_party/libatrac9/`, used to play a forwarder's selection music in the edit screen's live preview |
+| [cptlamarca/RecompTrophy](https://github.com/cptlamarca/RecompTrophy) | PS5 Trophy2 (`TROPHY.UCP` / `TRPTITLE.DAT` / `InteractiveToastTrophy`) format and sync reference (GPL-3.0), building on [Trophy Manager](https://github.com/kauansilvalopes/trophy) and [KIK-Trophy](https://github.com/kiikeep/KIK-Trophy) |
+| [itsRealZhi/ZhiThemes](https://github.com/itsRealZhi/ZhiThemes) | SceShellUI `RunScript` JS injection pattern and `libNineS` / `libonion_*` helpers (GPL-3.0) used in `tools/trophy-card-payload/` |
 
 ## Native build dependencies
 

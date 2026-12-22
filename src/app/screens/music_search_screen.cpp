@@ -37,6 +37,8 @@
 #include "fwd/image.hpp"
 #include "gfx/renderer.hpp"
 #include "net/at9_convert.hpp"
+#include "net/archive_music.hpp"
+#include "net/at9_convert.hpp"
 #include "net/steamgriddb.hpp"
 #include "net/youtube.hpp"
 #include "platform/ps5/system.hpp"
@@ -56,6 +58,7 @@
 #include <pthread.h>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -124,6 +127,7 @@ constexpr Variant kVariants[] = {
     {"Main menu", " Main Menu Music"},
     {"Title screen", " Title Screen Music"},
     {"Soundtrack", " OST"},
+    {"Archive.org OST", ""},
 };
 constexpr int kVariantCount = static_cast<int>(sizeof(kVariants) / sizeof(kVariants[0]));
 
@@ -463,36 +467,45 @@ class MusicSearchScreen final : public Screen
     // ---- searching ---------------------------------------------------------------
     void start_search()
     {
-        search_term_ = query_ + kVariants[variant_].suffix;
+        const bool use_archive = (variant_ == kVariantCount - 1);
+        search_term_ = use_archive ? query_ : (query_ + kVariants[variant_].suffix);
         auto job = std::make_shared<SearchJob>();
         job->term = search_term_;
         search_ = job;
         searching_ = true;
         message_.clear();
         run_detached(
-            [job]()
+            [job, use_archive]()
             {
                 std::vector<yt::Video> videos;
-                const yt::Result result = yt::search(job->term, videos);
+                const yt::Result result =
+                    use_archive ? archive::search(job->term, videos) : yt::search(job->term, videos);
                 if (videos.size() > kMaxResults)
                     videos.resize(kMaxResults);
-                hui::sys::log("[FWD] music search ok=%d results=%zu err=%s", result.ok ? 1 : 0,
-                              videos.size(), result.error.c_str());
-                // Thumbnails: each from the first host that gives a picture; a
-                // host that fails once is not asked again.
+                hui::sys::log("[FWD] music search src=%s ok=%d results=%zu err=%s",
+                              use_archive ? "archive" : "youtube", result.ok ? 1 : 0, videos.size(),
+                              result.error.c_str());
+                // Thumbnails: cache by URL so tracks from the same album download cover art once.
                 std::vector<std::vector<unsigned char>> thumbs(videos.size());
+                std::unordered_map<std::string, std::vector<unsigned char>> thumb_cache;
                 std::vector<std::string> dead;
                 job->total.store(static_cast<int>(videos.size()));
                 for (std::size_t i = 0; i < videos.size(); ++i)
                 {
                     for (const std::string &url : videos[i].thumbs)
                     {
+                        if (auto it = thumb_cache.find(url); it != thumb_cache.end())
+                        {
+                            thumbs[i] = it->second;
+                            break;
+                        }
                         const std::string host = url.substr(0, url.find('/', 8));
                         if (std::find(dead.begin(), dead.end(), host) != dead.end())
                             continue;
                         std::vector<unsigned char> bytes;
                         if (sgdb::download(url, bytes).ok && looks_like_image(bytes))
                         {
+                            thumb_cache[url] = bytes;
                             thumbs[i] = std::move(bytes);
                             break;
                         }
@@ -593,6 +606,8 @@ class MusicSearchScreen final : public Screen
             stream_->cancel.store(true);
         auto job = std::make_shared<StreamJob>();
         job->id = results_[static_cast<std::size_t>(index_)].video.id;
+        if (!stream_ || stream_->id != job->id)
+            clip_start_ = 0.0;
         stream_ = job;
         fed_frames_ = 0;
         stream_ended_ = false;
@@ -603,35 +618,70 @@ class MusicSearchScreen final : public Screen
             [job]()
             {
                 const std::int64_t started = hui::sys::monotonic_us();
-                aac::Mp4Stream decoder;
-                std::vector<std::int16_t> pcm;
                 std::vector<unsigned char> file;
                 std::string filename;
-                const yt::Result result = yt::download_audio(
-                    job->id, at9::kMaxMusicSeconds, net::kAt9UploadLimit, file, filename,
-                    [&job](std::size_t done, std::size_t total)
-                    {
-                        job->got.store(static_cast<int>(done));
-                        job->total.store(static_cast<int>(total));
-                    },
-                    [&](const unsigned char *data, std::size_t size)
-                    {
-                        if (!decoder.feed(data, size, pcm))
+                yt::Result result;
+                std::string decode_err;
+                if (job->id.rfind("ia:", 0) == 0)
+                {
+                    // Internet Archive direct MP3 soundtrack
+                    result = archive::download_mp3(
+                        job->id.substr(3), net::kAt9UploadLimit, file, filename,
+                        [&job](std::size_t done, std::size_t total)
                         {
-                            job->cancel.store(true); // not playable: stop downloading
-                            return;
+                            job->got.store(static_cast<int>(done));
+                            job->total.store(static_cast<int>(total));
+                        },
+                        &job->cancel);
+                    if (result.ok && !file.empty())
+                    {
+                        std::vector<std::int16_t> pcm;
+                        int rate = 0;
+                        int ch = 0;
+                        if (net::decode_mp3_s16(file.data(), file.size(), pcm, rate, ch))
+                        {
+                            std::lock_guard<std::mutex> lock(job->mutex);
+                            job->pending = std::move(pcm);
+                            job->rate = rate;
+                            job->channels = ch;
                         }
-                        std::lock_guard<std::mutex> lock(job->mutex);
-                        job->pending.insert(job->pending.end(), pcm.begin(), pcm.end());
-                        job->rate = decoder.sample_rate();
-                        job->channels = decoder.channels();
-                        pcm.clear();
-                    },
-                    &job->cancel);
+                        else
+                        {
+                            decode_err = "could not decode MP3";
+                        }
+                    }
+                }
+                else
+                {
+                    aac::Mp4Stream decoder;
+                    std::vector<std::int16_t> pcm;
+                    result = yt::download_audio(
+                        job->id, at9::kMaxMusicSeconds, net::kAt9UploadLimit, file, filename,
+                        [&job](std::size_t done, std::size_t total)
+                        {
+                            job->got.store(static_cast<int>(done));
+                            job->total.store(static_cast<int>(total));
+                        },
+                        [&](const unsigned char *data, std::size_t size)
+                        {
+                            if (!decoder.feed(data, size, pcm))
+                            {
+                                job->cancel.store(true); // not playable: stop downloading
+                                return;
+                            }
+                            std::lock_guard<std::mutex> lock(job->mutex);
+                            job->pending.insert(job->pending.end(), pcm.begin(), pcm.end());
+                            job->rate = decoder.sample_rate();
+                            job->channels = decoder.channels();
+                            pcm.clear();
+                        },
+                        &job->cancel);
+                    decode_err = decoder.error();
+                }
                 std::lock_guard<std::mutex> lock(job->mutex);
-                job->ok = result.ok && decoder.error().empty();
-                job->error = !decoder.error().empty()
-                                 ? "this video's audio cannot be played (" + decoder.error() + ")"
+                job->ok = result.ok && decode_err.empty();
+                job->error = !decode_err.empty()
+                                 ? "this track's audio cannot be played (" + decode_err + ")"
                                  : result.error;
                 if (job->ok)
                 {
@@ -763,13 +813,14 @@ class MusicSearchScreen final : public Screen
         auto job = std::make_shared<ConvertJob>();
         convert_ = job;
         converting_ = true;
+        const double start_sec = clip_start_;
         run_detached(
-            [job, file = std::move(file), filename = std::move(filename)]()
+            [job, file = std::move(file), filename = std::move(filename), start_sec]()
             {
                 const std::int64_t started = hui::sys::monotonic_us();
                 std::vector<unsigned char> at9;
                 std::string error;
-                const bool converted = net::convert_to_at9(file, filename, at9, error);
+                const bool converted = net::convert_to_at9(file, filename, at9, error, start_sec);
                 if (converted)
                     at9 = at9::trim(at9, at9::kMaxMusicSeconds); // the format's limit
                 hui::sys::log("[FWD] music convert ok=%d at9=%zu seconds=%.1f ms=%lld err=%s",
@@ -965,13 +1016,17 @@ class MusicSearchScreen final : public Screen
             return;
         }
         const std::string &id = results_[static_cast<std::size_t>(index_)].video.id;
-        const bool loaded = stream_ && stream_->id == id && context.music->streaming();
+        const bool failed = stream_ && stream_->id == id && stream_->done.load() && !stream_->ok;
+        const bool loaded = !failed && stream_ && stream_->id == id && context.music->streaming();
         if (!loaded || context.music->finished())
         {
             if (loaded && stream_->done.load() && stream_->ok)
                 context.music->seek(0.0); // played to the end: from the top
             else
+            {
+                message_.clear();
                 start_stream(context);
+            }
             context.music->set_paused(false);
             playing_ = true;
         }
@@ -1085,6 +1140,21 @@ class MusicSearchScreen final : public Screen
             seek(context, -kSeekJump, false, feedback);
         if (input.is_pressed(hui::Action::jump_next))
             seek(context, kSeekJump, false, feedback);
+        if (input.is_pressed(hui::Action::menu) && !results_.empty()) // Options: set/reset clip start
+        {
+            const double cur = position(context);
+            if (cur < 1.0 || (clip_start_ > 0.5 && std::fabs(cur - clip_start_) < 1.5))
+            {
+                clip_start_ = 0.0;
+                message_ = "Clip start reset to 0:00";
+            }
+            else
+            {
+                clip_start_ = cur;
+                message_ = "Clip will start at " + clock_text(clip_start_);
+            }
+            feedback.play(hui::audio::Cue::select);
+        }
 
         switch (zone_)
         {
@@ -1216,10 +1286,14 @@ class MusicSearchScreen final : public Screen
             const int row = queue_row_index_;
             if (row == index_)
             {
-                if (context.music != nullptr && context.music->streaming())
+                const bool failed = stream_ && stream_->done.load() && !stream_->ok;
+                if (!failed && context.music != nullptr && context.music->streaming())
                     context.music->seek(0.0);
                 else
+                {
+                    message_.clear();
                     start_stream(context);
+                }
             }
             else
                 change_track(context, row, row > index_ ? 1 : -1);
@@ -1627,6 +1701,16 @@ class MusicSearchScreen final : public Screen
                     Color::rgb(0x000000, 0.45f));
         list.circle(thumb, y, radius, kWhite);
 
+        // Clip start marker (set via Options)
+        if (clip_start_ > 0.5 && clip_seconds() > 1.0)
+        {
+            const float sx = l.x + tween::clamp01(static_cast<float>(clip_start_ / clip_seconds())) * l.w;
+            const Color kGold = Color::rgb(0xf5b942);
+            list.rounded_rect({sx - 2.5f, y - 18.0f, 5.0f, 36.0f}, 2.5f, kGold);
+            hui::ui::text(list, fonts.semibold, "START " + clock_text(clip_start_), sx, y - 24.0f,
+                          16.0f, kGold, hui::gfx::Align::center);
+        }
+
         hui::ui::text(list, fonts.mono, clock_text(position_), l.x, y + 46, 22,
                       kWhite.with_alpha(0.86f));
         hui::ui::text(list, fonts.mono, clock_text(clip_seconds()), l.x + l.w, y + 46, 22,
@@ -1910,10 +1994,11 @@ class MusicSearchScreen final : public Screen
         {
             const hui::ui::Hint hints[] = {
                 {hui::ui::Button::cross, button_ == kPlay ? play : kLabels[button_]},
+                {hui::ui::Button::options, clip_start_ > 0.5 ? "Reset start" : "Start here"},
                 {hui::ui::Button::square, queue},
                 {hui::ui::Button::l1, "Other search", hui::ui::Button::r1},
                 {hui::ui::Button::circle, "Back"}};
-            hui::ui::draw_hints(list, fonts, style, hints, 4, 1824, true);
+            hui::ui::draw_hints(list, fonts, style, hints, 5, 1824, true);
             break;
         }
         case Zone::queue:
@@ -1962,6 +2047,7 @@ class MusicSearchScreen final : public Screen
     float position_ = 0.0f;  // seconds audible
     float buffered_ = 0.0f;  // seconds decoded (within the clip)
     float download_ = 0.0f;  // 0..1 of the download
+    double clip_start_ = 0.0; // custom start offset set via Options
 
     // ---- focus ----
     Zone zone_ = Zone::transport;

@@ -52,8 +52,16 @@ std::size_t on_limited_body(char *data, std::size_t size, std::size_t count, voi
     return total;
 }
 
+int on_cancel_xfer(void *clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    const auto *cancel = static_cast<const std::atomic<bool> *>(clientp);
+    return (cancel != nullptr && cancel->load()) ? 1 : 0;
+}
+
 Response perform_get(const std::string &url, const std::string &bearer, long timeout_ms,
-                     std::size_t max_bytes, std::size_t offset = 0, long stall_ms = 0)
+                     std::size_t max_bytes, std::size_t offset = 0, long stall_ms = 0,
+                     const std::atomic<bool> *cancel = nullptr,
+                     const std::string &user_agent = {}, bool send_range_header = true)
 {
     global_init();
     Response response;
@@ -72,15 +80,26 @@ Response perform_get(const std::string &url, const std::string &bearer, long tim
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
     curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, timeout_ms);
     curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(easy, CURLOPT_BUFFERSIZE, 131072L);
     curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, "ps5fwdgen/1.0");
+    curl_easy_setopt(easy, CURLOPT_USERAGENT,
+                     user_agent.empty() ? "ps5fwdgen/1.0" : user_agent.c_str());
+    if (cancel != nullptr)
+    {
+        curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, on_cancel_xfer);
+        curl_easy_setopt(easy, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool> *>(cancel));
+    }
 
     LimitedBody limited{&response.body, max_bytes, false};
     std::string range;
     if (max_bytes > 0)
     {
-        range = std::to_string(offset) + "-" + std::to_string(offset + max_bytes - 1);
-        curl_easy_setopt(easy, CURLOPT_RANGE, range.c_str());
+        if (send_range_header)
+        {
+            range = std::to_string(offset) + "-" + std::to_string(offset + max_bytes - 1);
+            curl_easy_setopt(easy, CURLOPT_RANGE, range.c_str());
+        }
         curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, on_limited_body);
         curl_easy_setopt(easy, CURLOPT_WRITEDATA, &limited);
     }
@@ -146,11 +165,113 @@ Response get(const std::string &url, const std::string &bearer, long timeout_ms)
 }
 
 Response get_range(const std::string &url, std::size_t offset, std::size_t length, long timeout_ms,
-                   long stall_ms)
+                   long stall_ms, const std::atomic<bool> *cancel, const std::string &user_agent,
+                   bool send_range_header)
 {
     if (length == 0)
         return {};
-    return perform_get(url, {}, timeout_ms, length, offset, stall_ms);
+    return perform_get(url, {}, timeout_ms, length, offset, stall_ms, cancel, user_agent,
+                       send_range_header);
+}
+
+namespace
+{
+
+struct StreamBody
+{
+    std::vector<unsigned char> *out = nullptr;
+    std::size_t max = 0;
+    const StreamChunkFn *on_chunk = nullptr;
+    const std::atomic<bool> *cancel = nullptr;
+    bool full = false;
+};
+
+std::size_t on_stream_body(char *data, std::size_t size, std::size_t count, void *user)
+{
+    auto *sb = static_cast<StreamBody *>(user);
+    if (sb->cancel != nullptr && sb->cancel->load())
+        return 0;
+    const std::size_t total = size * count;
+    const std::size_t room = sb->max > sb->out->size() ? (sb->max - sb->out->size()) : 0;
+    const std::size_t take = total < room ? total : room;
+    if (take > 0)
+    {
+        const auto *bytes = reinterpret_cast<const unsigned char *>(data);
+        sb->out->insert(sb->out->end(), bytes, bytes + take);
+        if (sb->on_chunk != nullptr && *sb->on_chunk)
+            (*sb->on_chunk)(bytes, take, sb->out->size());
+    }
+    if (sb->out->size() >= sb->max)
+    {
+        sb->full = true;
+        return take == total ? total : 0;
+    }
+    return total;
+}
+
+} // namespace
+
+Response get_stream(const std::string &url, std::size_t max_bytes, const StreamChunkFn &on_chunk,
+                    long timeout_ms, long stall_ms, const std::atomic<bool> *cancel,
+                    const std::string &user_agent)
+{
+    global_init();
+    Response response;
+    if (max_bytes == 0)
+        return response;
+    CURL *easy = curl_easy_init();
+    if (easy == nullptr)
+    {
+        response.error = "curl_easy_init failed";
+        return response;
+    }
+    console_curl_setup(easy);
+    curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 8L);
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
+    curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, timeout_ms);
+    curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(easy, CURLOPT_BUFFERSIZE, 131072L);
+    curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+    curl_easy_setopt(easy, CURLOPT_USERAGENT,
+                     user_agent.empty() ? "ps5fwdgen/1.0" : user_agent.c_str());
+
+    if (stall_ms > 0)
+    {
+        curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+        curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, (stall_ms + 999) / 1000);
+    }
+    if (cancel != nullptr)
+    {
+        curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, on_cancel_xfer);
+        curl_easy_setopt(easy, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool> *>(cancel));
+    }
+
+    StreamBody sb{&response.body, max_bytes, &on_chunk, cancel, false};
+    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, on_stream_body);
+    curl_easy_setopt(easy, CURLOPT_WRITEDATA, &sb);
+
+    char error_buffer[CURL_ERROR_SIZE] = {};
+    curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, error_buffer);
+
+    const CURLcode code = curl_easy_perform(easy);
+    const bool cut_at_limit = code == CURLE_WRITE_ERROR && sb.full;
+    response.curl_code = cut_at_limit ? 0 : static_cast<int>(code);
+    if (code == CURLE_OK || cut_at_limit)
+    {
+        curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &response.status);
+    }
+    else
+    {
+        response.status = 0;
+        response.error = error_buffer[0] != '\0' ? error_buffer : curl_easy_strerror(code);
+    }
+    curl_easy_cleanup(easy);
+    return response;
 }
 
 Response post_file(const std::string &url, const std::string &field, const std::string &filename,

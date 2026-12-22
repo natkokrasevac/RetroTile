@@ -7,6 +7,8 @@
 // prescribes. Never call it on the render thread.
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -34,7 +36,18 @@ Response get(const std::string &url, const std::string &bearer = {}, long timeou
 // downloads in chunks: rather than a fixed deadline, it gives up when the
 // transfer stalls (under 1 KB/s for stall_ms) or after timeout_ms in all.
 Response get_range(const std::string &url, std::size_t offset, std::size_t length,
-                   long timeout_ms = 120000, long stall_ms = 20000);
+                   long timeout_ms = 25000, long stall_ms = 6000,
+                   const std::atomic<bool> *cancel = nullptr,
+                   const std::string &user_agent = {}, bool send_range_header = true);
+
+// Single-connection streaming HTTPS GET up to `max_bytes`, invoking `on_chunk`
+// as bytes arrive (in order) and supporting immediate cancellation.
+using StreamChunkFn = std::function<void(const unsigned char *data, std::size_t size,
+                                         std::size_t total_received)>;
+Response get_stream(const std::string &url, std::size_t max_bytes, const StreamChunkFn &on_chunk,
+                    long timeout_ms = 60000, long stall_ms = 12000,
+                    const std::atomic<bool> *cancel = nullptr,
+                    const std::string &user_agent = {});
 
 // A multipart/form-data POST of one file field. field is the form field name,
 // filename the upload filename, data the file bytes. For the forwarder site's

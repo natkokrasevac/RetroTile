@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -19,9 +20,14 @@ namespace net
 // (2,071,415 bytes converted and 2,136,061 were refused when measured).
 constexpr std::size_t kAt9UploadLimit = 2000000;
 
-// Converts audio (filename's extension tells the format) to ATRAC9. On
-// success fills at9 and returns true; otherwise sets error.
+// Decode an MP3 byte buffer in memory to interleaved 16-bit PCM (via dr_mp3).
+bool decode_mp3_s16(const unsigned char *data, std::size_t size,
+                    std::vector<std::int16_t> &out_pcm, int &out_sample_rate, int &out_channels);
+
+// Converts audio (MP4/AAC, MP3, or WAV natively on PS5 via libSceAt9Enc.sprx) to ATRAC9.
+// Optional start_seconds skips into the track before encoding (with fade-in/out & loudness norm).
 bool convert_to_at9(const std::vector<unsigned char> &audio, const std::string &filename,
-                    std::vector<unsigned char> &at9, std::string &error);
+                    std::vector<unsigned char> &at9, std::string &error,
+                    double start_seconds = 0.0);
 
 } // namespace net

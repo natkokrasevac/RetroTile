@@ -9,10 +9,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <pthread.h>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace yt
@@ -28,8 +30,18 @@ constexpr const char *kPlayerUrl = "https://www.youtube.com/youtubei/v1/player?p
 constexpr const char *kWebVersion = "2.20260708.05.00";
 // Search filter "Type: Video" (protobuf {2: {2: 1}}, base64).
 constexpr const char *kVideosOnly = "EgIQAQ==";
-// The player answers as YouTube on Apple Vision Pro: its stream URLs need no
-// signature deciphering and no proof-of-origin token (yt-dlp's 'visionos').
+constexpr const char *kAndroidVrUserAgent =
+    "com.google.android.apps.youtube.vr.oculus/1.62.27 "
+    "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+constexpr const char *kAndroidVrClient =
+    R"("clientName":"ANDROID_VR","clientVersion":"1.62.27","deviceMake":"Oculus",)"
+    R"("deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32,)"
+    R"("userAgent":"com.google.android.apps.youtube.vr.oculus/1.62.27 )"
+    R"((Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip")";
+constexpr const char *kVisionUserAgent =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+// Fallback client: YouTube on Apple Vision Pro.
 constexpr const char *kVisionClient =
     R"("clientName":"VISIONOS","clientVersion":"1.02","deviceMake":"Apple",)"
     R"("deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471",)"
@@ -153,111 +165,6 @@ void collect_videos(const json::Value &node, std::vector<Video> &out)
     }
     for (const auto &member : node.members())
         collect_videos(member.second, out);
-}
-
-// Connections used at once to fetch audio chunks.
-constexpr std::size_t kParallel = 4;
-
-// A chunk at offset arrived: 206, or 200 when the server ignored the Range
-// on the first chunk (the body is then the file from its start).
-bool chunk_ok(const net::Response &chunk, std::size_t offset)
-{
-    return chunk.status == 206 || (chunk.status == 200 && offset == 0);
-}
-
-// The shared state of one chunked download.
-struct Fetch
-{
-    std::string url;
-    std::size_t total = 0;
-    std::vector<net::Response> chunks; // index-aligned to the chunk number
-    std::atomic<std::size_t> next{0};  // the next chunk to take
-    std::atomic<std::size_t> done{0};  // bytes received so far
-    std::atomic<bool> failed{false};   // a chunk failed for good: stop taking more
-    const Progress *progress = nullptr;
-    const Sink *sink = nullptr; // gets the bytes in file order
-    const std::atomic<bool> *cancel = nullptr;
-    std::mutex progress_mutex; // serializes progress and sink calls
-    std::vector<char> arrived; // index-aligned to chunks
-    std::size_t flushed = 0;   // chunks handed to the sink
-    bool sink_done = false;    // the sink saw a failed or short chunk
-};
-
-bool cancelled(const Fetch &fetch)
-{
-    return fetch.cancel != nullptr && fetch.cancel->load();
-}
-
-// Hands every chunk that is next in order, and has arrived, to the sink.
-// Called with progress_mutex held.
-void flush_in_order(Fetch &fetch)
-{
-    while (!fetch.sink_done && fetch.flushed < fetch.chunks.size() &&
-           fetch.arrived[fetch.flushed] != 0)
-    {
-        const std::size_t i = fetch.flushed++;
-        const net::Response &chunk = fetch.chunks[i];
-        const std::size_t offset = i * kChunkBytes;
-        if (!chunk_ok(chunk, offset))
-        {
-            fetch.sink_done = true;
-            break;
-        }
-        if (!chunk.body.empty())
-            (*fetch.sink)(chunk.body.data(), chunk.body.size());
-        if (chunk.body.size() < std::min(kChunkBytes, fetch.total - offset))
-            fetch.sink_done = true; // the end of the file
-    }
-}
-
-void *fetch_worker(void *arg)
-{
-    auto *fetch = static_cast<Fetch *>(arg);
-    for (;;)
-    {
-        const std::size_t i = fetch->next.fetch_add(1);
-        if (i >= fetch->chunks.size() || fetch->failed.load() || cancelled(*fetch))
-            return nullptr;
-        const std::size_t offset = i * kChunkBytes;
-        const std::size_t want = std::min(kChunkBytes, fetch->total - offset);
-        net::Response chunk;
-        for (int attempt = 0; attempt < 3 && !cancelled(*fetch); ++attempt)
-        {
-            // A chunk that fails is asked again.
-            chunk = net::get_range(fetch->url, offset, want);
-            if (chunk_ok(chunk, offset))
-                break;
-        }
-        if (!chunk_ok(chunk, offset))
-            fetch->failed.store(true);
-        const std::size_t done = fetch->done.fetch_add(chunk.body.size()) + chunk.body.size();
-        std::lock_guard<std::mutex> lock(fetch->progress_mutex);
-        fetch->chunks[i] = std::move(chunk);
-        fetch->arrived[i] = 1;
-        if (fetch->sink != nullptr && *fetch->sink)
-            flush_in_order(*fetch);
-        if (fetch->progress != nullptr && *fetch->progress)
-            (*fetch->progress)(std::min(done, fetch->total), fetch->total);
-    }
-}
-
-void run_fetch(Fetch &fetch)
-{
-    std::vector<pthread_t> threads;
-    const std::size_t count = std::min(kParallel, fetch.chunks.size());
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 512u << 10);
-    for (std::size_t i = 1; i < count; ++i)
-    {
-        pthread_t thread;
-        if (pthread_create(&thread, &attr, fetch_worker, &fetch) == 0)
-            threads.push_back(thread);
-    }
-    pthread_attr_destroy(&attr);
-    fetch_worker(&fetch); // this thread works too
-    for (const pthread_t thread : threads)
-        pthread_join(thread, nullptr);
 }
 
 } // namespace
@@ -402,68 +309,99 @@ Result download_audio(const std::string &video_id, double seconds, std::size_t m
                       const Progress &progress, const Sink &sink, const std::atomic<bool> *cancel)
 {
     audio.clear();
-    AudioFormat format;
-    std::string error;
-    bool picked = false;
-    // A sign-in request usually means a stale visitor id: renew it once.
-    for (int attempt = 0; attempt < 2 && !picked; ++attempt)
+    struct ClientProfile
     {
-        const net::Response info =
-            net::post_json(kPlayerUrl, player_request(video_id, visitor(attempt > 0)));
-        if (info.status != 200)
-            return {false, "YouTube did not answer (" + transport_error(info) + ")", {}};
-        picked = pick_audio(as_text(info.body), format, &error);
-        if (!picked && error.find("Sign in") == std::string::npos)
-            break;
-    }
-    if (!picked)
-        return {false, "YouTube will not play this video: " + error, error};
+        const char *client_json;
+        const char *ua;
+    };
+    static constexpr ClientProfile kClients[] = {
+        {kAndroidVrClient, kAndroidVrUserAgent},
+        {kVisionClient, kVisionUserAgent},
+        {kAndroidVrClient, kAndroidVrUserAgent},
+        {kVisionClient, kVisionUserAgent},
+    };
 
-    // Only as much as the clip needs, and never past the end of the file.
-    std::size_t total = bytes_for(format.bitrate, seconds, max_bytes);
-    if (format.length > 0 && static_cast<std::size_t>(format.length) < total)
-        total = static_cast<std::size_t>(format.length);
-    if (progress)
-        progress(0, total);
-
-    // The chunks, fetched on kParallel connections at once: YouTube may hold
-    // each connection to about playback speed, so one at a time could take
-    // longer than the clip lasts.
-    Fetch fetch;
-    fetch.url = format.url;
-    fetch.total = total;
-    fetch.chunks.resize((total + kChunkBytes - 1) / kChunkBytes);
-    fetch.progress = &progress;
-    fetch.sink = &sink;
-    fetch.cancel = cancel;
-    fetch.arrived.assign(fetch.chunks.size(), 0);
-    run_fetch(fetch);
-    if (cancelled(fetch))
-        return {false, "cancelled", {}};
-
-    // Put them together in order; the first chunk that failed is the error.
-    for (std::size_t i = 0; i < fetch.chunks.size(); ++i)
+    std::string last_error;
+    for (std::size_t idx = 0; idx < std::size(kClients); ++idx)
     {
-        const net::Response &chunk = fetch.chunks[i];
-        const std::size_t offset = i * kChunkBytes;
-        const std::size_t want = std::min(kChunkBytes, total - offset);
-        std::string why;
-        if (!chunk_ok(chunk, offset))
-            why =
-                chunk.status == 0 ? transport_error(chunk) : "HTTP " + std::to_string(chunk.status);
-        else if (offset == 0 && !looks_mp4(chunk.body))
-            why = "not audio";
-        if (!why.empty())
-            return {false, "the audio download failed (" + why + ")",
-                    std::to_string(offset) + " of " + std::to_string(total) + " bytes"};
-        audio.insert(audio.end(), chunk.body.begin(), chunk.body.end());
-        if (chunk.body.size() < want)
-            break; // the end of the file
+        const ClientProfile &cp = kClients[idx];
+        if (cancel != nullptr && cancel->load())
+            return {false, "cancelled", {}};
+        if (idx > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(idx >= 2 ? 500 : 250));
+
+        AudioFormat format;
+        std::string error;
+        bool picked = false;
+        for (int attempt = 0; attempt < 2 && !picked; ++attempt)
+        {
+            const std::string body =
+                std::string(R"({"context":{"client":{)") + cp.client_json +
+                R"(,"hl":"en","gl":"US","visitorData":)" +
+                json::quote(visitor(idx > 0 || attempt > 0)) +
+                R"(}},"videoId":)" + json::quote(video_id) +
+                R"(,"contentCheckOk":true,"racyCheckOk":true})";
+            const net::Response info = net::post_json(kPlayerUrl, body);
+            if (info.status != 200)
+            {
+                error = "YouTube did not answer (" + transport_error(info) + ")";
+                break;
+            }
+            picked = pick_audio(as_text(info.body), format, &error);
+            if (!picked && error.find("Sign in") == std::string::npos)
+                break;
+        }
+        if (!picked)
+        {
+            last_error = "YouTube will not play this video: " + error;
+            continue;
+        }
+
+        std::size_t total = bytes_for(format.bitrate, seconds, max_bytes);
+        if (format.length > 0 && static_cast<std::size_t>(format.length) < total)
+            total = static_cast<std::size_t>(format.length);
+        if (progress)
+            progress(0, total);
+
+        // Append &range=0-<end> as a query param (same as official YouTube clients) so
+        // googlevideo.com bursts at full bandwidth instead of throttling to playback speed.
+        std::string stream_url = format.url;
+        if (total > 0 && stream_url.find("range=") == std::string::npos)
+        {
+            stream_url += (stream_url.find('?') == std::string::npos ? "?range=0-" : "&range=0-");
+            stream_url += std::to_string(total - 1);
+        }
+
+        const net::Response resp = net::get_stream(
+            stream_url, total,
+            [&](const unsigned char *data, std::size_t size, std::size_t done)
+            {
+                if (sink)
+                    sink(data, size);
+                if (progress)
+                    progress(std::min(done, total), total);
+            },
+            60000, 12000, cancel, cp.ua);
+
+        if (cancel != nullptr && cancel->load())
+            return {false, "cancelled", {}};
+
+        if ((resp.status == 200 || resp.status == 206) && looks_mp4(resp.body))
+        {
+            audio = std::move(resp.body);
+            if (audio.size() > total)
+                audio.resize(total);
+            if (progress)
+                progress(total, total);
+            filename = video_id + ".m4a";
+            return {true, {}, {}};
+        }
+
+        const std::string why =
+            resp.status == 0 ? transport_error(resp) : "HTTP " + std::to_string(resp.status);
+        last_error = "the audio download failed (" + why + ")";
     }
-    if (audio.size() > total)
-        audio.resize(total);
-    filename = video_id + ".m4a";
-    return {true, {}, {}};
+    return {false, last_error.empty() ? "the audio download failed" : last_error, {}};
 }
 
 } // namespace yt
