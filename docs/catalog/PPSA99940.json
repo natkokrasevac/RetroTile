@@ -1,0 +1,14 @@
+{
+  "titleid": "PPSA99940",
+  "name": "RetroTile",
+  "kind": "tool",
+  "category": "utilities",
+  "description": "Create and customize PS5 Home Screen tiles for retro emulators with SteamGridDB art/logos, native AT9 music, badges, RetroAchievements trophies, and a Web Dashboard.",
+  "license": "GPL-3.0",
+  "author": "natkokrasevac",
+  "version": "00.001.006",
+  "source_repo": "https://github.com/natkokrasevac/RetroTile",
+  "artifact_url": "https://github.com/natkokrasevac/RetroTile/releases/download/00.001.006/PPSA99940.zip",
+  "sha256": "86e9efb7db53319d34576e1f398d812becdd100f83b2f17dde259967d27d9e08",
+  "icon_url": "https://raw.githubusercontent.com/natkokrasevac/RetroTile/00.001.006/sce_sys/icon0.png"
+}
