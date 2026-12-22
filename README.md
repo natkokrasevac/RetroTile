@@ -68,10 +68,26 @@ and the [PS5 Forwarder Format](https://github.com/heydemoura/ps5-forwarder-forma
 | **ProsperoLight** | `PPSA99002` | PC Game Streaming (Moonlight / Sunshine) |
 | **Generic Target** | Any `PPSAxxxxx` | Any installed PS5 app with custom launch arguments |
 
+## Companion Payloads
+
+RetroTile works standalone, and integrates seamlessly with two optional
+standalone PS5 payloads for enhanced Home Screen visuals and native trophies:
+
+- **[ps5-badge-loader](https://github.com/natkokrasevac/ps5-badge-loader)** —
+  Injects into `SceShellUI` to overlay each tile's `badge.png` (configured via
+  RetroTile's per-tile badge picker) directly on the PS5 Home Screen without
+  permanently altering `icon0.png`.
+- **[ps5-retro-trophies](https://github.com/natkokrasevac/ps5-retro-trophies)** —
+  Hooks `libSceNpTrophy2` in `SceShellUI` to display RetroTile's generated
+  RetroAchievements trophy packs (`NPWR8xxxx_00` / `trophy2.ucp`) as native PS5
+  Trophy Cards and Trophy Lists. Automatically syncs newly unlocked achievements
+  when you exit a game, fires native PS5 trophy popups + chime, and shares
+  `trophy-cards.json` with RetroTile and `ps5-badge-loader` out of the box.
+
 ## Install
 
 1. Download `PPSA99940.zip` from the latest
-   [release](https://github.com/natkokrasevac/ps5-forwarder-manager/releases).
+   [release](https://github.com/natkokrasevac/RetroTile/releases).
 2. Unzip it and copy the `PPSA99940` folder to `/data/homebrew/` on the console
    (for example over FTP).
 3. Let [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) register
