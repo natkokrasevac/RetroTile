@@ -324,9 +324,10 @@ class SteamGridScreen final : public Screen
         case Job::assets:
         {
             std::vector<sgdb::Asset> assets;
-            const sgdb::Result result = sgdb::assets(
-                key_, kind_ == ArtKind::icon ? sgdb::Kind::icon : sgdb::Kind::background,
-                selected_game_, assets);
+            const sgdb::Kind sk = kind_ == ArtKind::icon   ? sgdb::Kind::icon
+                                  : kind_ == ArtKind::logo ? sgdb::Kind::logo
+                                                           : sgdb::Kind::background;
+            const sgdb::Result result = sgdb::assets(key_, sk, selected_game_, assets);
             std::lock_guard<std::mutex> lock(shared_.mutex);
             shared_.assets = std::move(assets);
             shared_.error = result.error;
@@ -514,6 +515,8 @@ class SteamGridScreen final : public Screen
                     card.aspect = static_cast<float>(w) / static_cast<float>(h);
                     card.mid = mid_tone(rgba);
                 }
+                thumbs[i].clear();
+                thumbs[i].shrink_to_fit();
             }
             card.slot = static_cast<int>(i);
             const Rect at = slot_rect(card.slot);
@@ -700,6 +703,11 @@ class SteamGridScreen final : public Screen
         }
         prompt_.update(dt);
 
+        if (preview_open_)
+        {
+            update_preview(input, feedback);
+            return;
+        }
         if (zone_ == Zone::dialog)
         {
             update_dialog(input, feedback);
@@ -814,6 +822,58 @@ class SteamGridScreen final : public Screen
         }
         if (input.is_pressed(hui::Action::confirm))
             open_dialog(feedback);
+        else if (input.is_pressed(hui::Action::west))
+        {
+            preview_item_ = focus_;
+            preview_open_ = true;
+            feedback.play(hui::audio::Cue::open);
+        }
+    }
+
+    void update_preview(const hui::InputFrame &input, hui::ui::Feedback &feedback)
+    {
+        if (input.is_pressed(hui::Action::back) || input.is_pressed(hui::Action::west))
+        {
+            preview_open_ = false;
+            feedback.play(hui::audio::Cue::back);
+            return;
+        }
+        if (!cards_.empty() &&
+            (input.nav == hui::Direction::left || input.nav == hui::Direction::right))
+        {
+            const int step = input.nav == hui::Direction::right ? 1 : -1;
+            const int next = preview_item_ + step;
+            if (next >= 0 && next < static_cast<int>(cards_.size()))
+            {
+                preview_item_ = next;
+                focus_ = next;
+                if (dialog_open_)
+                    dialog_item_ = next;
+                feedback.play(hui::audio::Cue::focus);
+            }
+            else
+            {
+                feedback.play(hui::audio::Cue::error);
+            }
+        }
+        if (input.is_pressed(hui::Action::confirm))
+        {
+            {
+                std::lock_guard<std::mutex> lock(shared_.mutex);
+                if (preview_item_ >= 0 && preview_item_ < static_cast<int>(shared_.assets.size()))
+                    full_url_ = shared_.assets[static_cast<std::size_t>(preview_item_)].url;
+            }
+            if (!full_url_.empty())
+            {
+                preview_open_ = false;
+                dialog_open_ = true;
+                dialog_item_ = preview_item_;
+                zone_ = Zone::dialog;
+                action_ = 0;
+                feedback.play(hui::audio::Cue::select);
+                start_job(Job::full);
+            }
+        }
     }
 
     void update_dialog(const hui::InputFrame &input, hui::ui::Feedback &feedback)
@@ -842,6 +902,14 @@ class SteamGridScreen final : public Screen
         {
             action_nudge_.trigger();
             feedback.play(hui::audio::Cue::error);
+        }
+        if (input.is_pressed(hui::Action::west) && dialog_item_ >= 0 &&
+            dialog_item_ < static_cast<int>(cards_.size()))
+        {
+            preview_item_ = dialog_item_;
+            preview_open_ = true;
+            feedback.play(hui::audio::Cue::open);
+            return;
         }
         if (input.is_pressed(hui::Action::confirm))
         {
@@ -947,9 +1015,68 @@ class SteamGridScreen final : public Screen
         const bool dialog = dialog_.value > 0.01f;
         if (dialog)
             draw_dialog(context, overlay.list, overlay.glass);
+        if (preview_open_)
+            draw_preview(context, overlay.list);
         const bool modal = prompt_.visible();
         prompt_.draw(overlay);
-        return dialog || modal;
+        return dialog || preview_open_ || modal;
+    }
+
+    void draw_preview(Context &context, hui::gfx::DrawList &list) const
+    {
+        if (preview_item_ < 0 || preview_item_ >= static_cast<int>(cards_.size()))
+            return;
+        const Card &card = cards_[static_cast<std::size_t>(preview_item_)];
+        const Rect screen{0.0f, 0.0f, 1920.0f, 1080.0f};
+        list.rounded_rect(screen, 0.0f, Color::rgb(0x05070e, 0.94f));
+
+        if (card.texture != 0)
+        {
+            if (kind_ == ArtKind::background)
+            {
+                // Full-screen 16:9 preview matching how it covers the PS5 Home Screen.
+                list.image(card.texture, screen, art_uv(card, 16.0f / 9.0f), kWhite, 0.0f);
+                list.gradient_rect({0.0f, 820.0f, 1920.0f, 260.0f}, 0.0f,
+                                   Color::rgb(0x05070e, 0.0f), Color::rgb(0x05070e, 0.88f));
+            }
+            else if (kind_ == ArtKind::logo)
+            {
+                const float asp = card.aspect > 0.1f ? card.aspect : 2.0f;
+                float bw = 1100.0f;
+                float bh = bw / asp;
+                if (bh > 520.0f)
+                {
+                    bh = 520.0f;
+                    bw = bh * asp;
+                }
+                const Rect box{(1920.0f - bw) * 0.5f, (1080.0f - bh) * 0.5f - 24.0f, bw, bh};
+                list.image(card.texture, box, hui::gfx::kFullUv, kWhite, 0.0f);
+            }
+            else
+            {
+                const float side = 720.0f;
+                const Rect box{(1920.0f - side) * 0.5f, (1080.0f - side) * 0.5f - 24.0f, side, side};
+                list.shadow({box.x, box.y + 24.0f, box.w, box.h}, 42.0f, 60.0f,
+                            kBlack.with_alpha(0.65f));
+                list.image(card.texture, box, art_uv(card, 1.0f), kWhite, 42.0f);
+                list.bordered_rect(box, 42.0f, Color::rgb(0x000000, 0.0f), 2.0f,
+                                   kOnDark.with_alpha(0.24f));
+            }
+        }
+
+        const hui::ui::Fonts &fonts = context.fonts;
+        char meta[160];
+        std::snprintf(meta, sizeof(meta), "%d / %zu  \xC2\xB7  %s  \xC2\xB7  %s",
+                      preview_item_ + 1, cards_.size(), card.style.c_str(),
+                      card.size.empty() ? "unknown" : card.size.c_str());
+        hui::ui::text(list, fonts.regular, meta, kMargin, 1018.0f, 22.0f,
+                      kOnDark.with_alpha(0.84f));
+
+        const hui::ui::Hint prev_hints[] = {
+            {hui::ui::Button::cross, "Use this image"},
+            {hui::ui::Button::circle, "Close preview"},
+        };
+        hui::ui::draw_hints(list, fonts, hui::ui::GlyphStyle::dark(), prev_hints, 2, 1824.0f, true);
     }
 
     void draw_header(Context &context, hui::gfx::DrawList &list) const
@@ -966,12 +1093,16 @@ class SteamGridScreen final : public Screen
                                             kTitleBaseline - rise, 60.0f, kOnDark);
         if (!cards_.empty())
             (void)std::snprintf(text, sizeof(text), "%zu %s", cards_.size(),
-                                kind_ == ArtKind::icon ? "icons" : "backgrounds");
+                                kind_ == ArtKind::icon   ? "icons"
+                                : kind_ == ArtKind::logo ? "logos"
+                                                         : "backgrounds");
         else if (!games_.empty())
             (void)std::snprintf(text, sizeof(text), "%zu games", games_.size());
         else
             (void)std::snprintf(text, sizeof(text), "%s",
-                                kind_ == ArtKind::icon ? "square grids" : "hero images");
+                                kind_ == ArtKind::icon   ? "square grids"
+                                : kind_ == ArtKind::logo ? "transparent logos"
+                                                         : "hero images");
         hui::ui::text(list, fonts.regular, text, kMargin + title_w + 24.0f, kTitleBaseline - rise,
                       26.0f, kOnDark.with_alpha(0.62f));
         list.pop_opacity();
@@ -1335,8 +1466,11 @@ class SteamGridScreen final : public Screen
                            kind_ == ArtKind::icon
                                ? "Used as the tile's icon on the home screen: centre-cropped to "
                                  "a square and scaled to 512 pixels."
-                               : "Used as the tile's background and launch screen: scaled to "
-                                 "cover 1920x1080 and encoded as BC7.",
+                               : kind_ == ArtKind::logo
+                                     ? "Used as the transparent game logo above the Play button "
+                                       "on the PS5 Home Screen."
+                                     : "Used as the tile's background and launch screen: scaled to "
+                                       "cover 1920x1080 and encoded as BC7.",
                            x, sheet.y + 250.0f, 26.0f, width, 38.0f, kInk.with_alpha(0.88f), 2);
 
         // Three stat tiles, arriving one after another.
@@ -1355,7 +1489,9 @@ class SteamGridScreen final : public Screen
             const std::string value =
                 i == 0   ? card.style
                 : i == 1 ? (card.size.empty() ? std::string("unknown") : card.size)
-                         : (kind_ == ArtKind::icon ? std::string("square") : std::string("16 : 9"));
+                         : (kind_ == ArtKind::icon   ? std::string("square")
+                            : kind_ == ArtKind::logo ? std::string("logo")
+                                                     : std::string("16 : 9"));
             const hui::ui::FontRef &face = i == 1 ? fonts.mono : fonts.semibold;
             hui::ui::text(list, face, face.font->fit(value, 30.0f, tile_w - 40.0f), tile.x + 20.0f,
                           tile.y + 86.0f, 30.0f, kInk);
@@ -1366,7 +1502,7 @@ class SteamGridScreen final : public Screen
         const bool downloading = phase_ == Phase::busy && pending_ == Job::full;
         hui::ui::text(list, fonts.regular,
                       downloading    ? "Fetching the full picture from SteamGridDB..."
-                      : action_ == 0 ? "Fetches the full picture and uses it for this forwarder."
+                      : action_ == 0 ? "Fetches the full picture and uses it for this tile."
                                      : "Puts the sheet away and returns to the shelf.",
                       x, sheet.y + 500.0f, 22.0f, kInkMuted);
 
@@ -1405,17 +1541,28 @@ class SteamGridScreen final : public Screen
     void draw_hints(Context &context, hui::gfx::DrawList &list) const
     {
         const hui::ui::Fonts &fonts = context.fonts;
-        const hui::ui::Hint shelf[] = {
-            {hui::ui::Button::cross, zone_ == Zone::chips ? "Browse" : "Details"},
+        const hui::ui::Hint shelf_grid[] = {
+            {hui::ui::Button::cross, "Details"},
+            {hui::ui::Button::square, "Preview"},
             {hui::ui::Button::triangle, "Search"},
             {hui::ui::Button::circle, "Back"}};
-        const hui::ui::Hint sheet[] = {{hui::ui::Button::cross, "Choose"},
-                                       {hui::ui::Button::circle, "Close"}};
+        const hui::ui::Hint shelf_chips[] = {
+            {hui::ui::Button::cross, "Browse"},
+            {hui::ui::Button::triangle, "Search"},
+            {hui::ui::Button::circle, "Back"}};
+        const hui::ui::Hint sheet[] = {
+            {hui::ui::Button::cross, "Choose"},
+            {hui::ui::Button::square, "Preview"},
+            {hui::ui::Button::circle, "Close"}};
         list.push_opacity(hui::tween::stagger(age_, 2, 0.07f, 0.5f));
         if (zone_ == Zone::dialog)
-            hui::ui::draw_hints(list, fonts, hui::ui::GlyphStyle::dark(), sheet, 2, 1824.0f, true);
+            hui::ui::draw_hints(list, fonts, hui::ui::GlyphStyle::dark(), sheet, 3, 1824.0f, true);
+        else if (zone_ == Zone::grid)
+            hui::ui::draw_hints(list, fonts, hui::ui::GlyphStyle::dark(), shelf_grid, 4, 1824.0f,
+                                true);
         else
-            hui::ui::draw_hints(list, fonts, hui::ui::GlyphStyle::dark(), shelf, 3, 1824.0f, true);
+            hui::ui::draw_hints(list, fonts, hui::ui::GlyphStyle::dark(), shelf_chips, 3, 1824.0f,
+                                true);
         list.pop_opacity();
     }
 
@@ -1447,6 +1594,8 @@ class SteamGridScreen final : public Screen
     int focus_ = 0;
     int dialog_item_ = -1;
     bool dialog_open_ = false;
+    int preview_item_ = -1;
+    bool preview_open_ = false;
     int action_ = 0;
 
     float clock_ = 0.0f;

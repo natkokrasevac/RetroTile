@@ -35,6 +35,7 @@ enum class Kind
 {
     icon,
     background,
+    logo,
 };
 
 struct Result

@@ -34,6 +34,11 @@ namespace fwd
 bool decode_image(const unsigned char *data, std::size_t size, int &w, int &h,
                   std::vector<unsigned char> &out_rgba);
 
+// Transparent PNG logo for the PS5 Home Screen (preserves alpha and aspect ratio,
+// downscaling only if wider than max_w or taller than max_h). Empty on failure.
+std::vector<unsigned char> make_logo_png(const unsigned char *data, std::size_t size,
+                                         int max_w = 800, int max_h = 400);
+
 // Center-crop to a square (min dimension), resize to 512x512, encode PNG.
 // Mirrors the website's makeIcon(). Input is an encoded image file in memory.
 // Returns the PNG bytes, empty on failure.
@@ -41,6 +46,8 @@ std::vector<unsigned char> make_icon_png(const unsigned char *data, std::size_t 
 
 // Also accept already-decoded RGBA:
 std::vector<unsigned char> make_icon_png_rgba(const unsigned char *rgba, int w, int h);
+std::vector<unsigned char> make_icon_png_rgba_sized(const unsigned char *rgba, int w, int h,
+                                                    int out_side);
 
 // A tile icon from box art, which is taller than it is wide. The square is cut
 // where the artwork is, not from the middle: a logo placed high on a plain
@@ -71,6 +78,9 @@ std::vector<unsigned char> make_background_dds_rgba_sized(const unsigned char *r
 // a mode-6 BC7 DX10 DDS.
 bool decode_bc7_dds(const unsigned char *dds, std::size_t size, int &w, int &h,
                     std::vector<unsigned char> &out_rgba, int max_width = 1920);
+
+// Encode raw RGBA8 pixels to a PNG byte buffer (e.g. for web dashboard previews).
+std::vector<unsigned char> encode_png_rgba(const unsigned char *rgba, int w, int h);
 
 // The target dimensions, for callers.
 bool write_png_file(const char *path, const unsigned char *rgba, int w, int h);

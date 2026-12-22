@@ -171,7 +171,9 @@ class ArtScreen final : public Screen
         if (index == kSteamGridDb)
             return kind_ == ArtKind::icon
                        ? "Community-made square grids for thousands of games, found by name."
-                       : "Community-made hero images for thousands of games, found by name.";
+                       : kind_ == ArtKind::logo
+                             ? "Transparent game logos for the PS5 Home Screen, found by name."
+                             : "Community-made hero images for thousands of games, found by name.";
         return "A PNG or JPEG you have already copied onto the console, for example over FTP.";
     }
 
@@ -204,7 +206,9 @@ class ArtScreen final : public Screen
                                          "for you."});
             rows.push_back({"2  Browse", kind_ == ArtKind::icon
                                              ? "Pick a match, then look through its square grids."
-                                             : "Pick a match, then look through its hero images."});
+                                             : kind_ == ArtKind::logo
+                                                   ? "Pick a match, then look through its logos."
+                                                   : "Pick a match, then look through its hero images."});
             rows.push_back({"3  Use", "The full picture downloads and is sized for the console."});
         }
         else
@@ -214,7 +218,9 @@ class ArtScreen final : public Screen
             rows.push_back({"2  Find", "Browse to it in the file picker; only images are listed."});
             rows.push_back({"3  Use", kind_ == ArtKind::icon
                                           ? "It is centre-cropped to a square, 512x512."
-                                          : "It is scaled to cover 1920x1080, then cropped."});
+                                          : kind_ == ArtKind::logo
+                                                ? "Kept as a transparent PNG for the Home Screen."
+                                                : "It is scaled to cover 1920x1080, then cropped."});
         }
         how_.set_items(std::move(rows));
     }
@@ -243,7 +249,9 @@ class ArtScreen final : public Screen
         (void)context;
         std::vector<unsigned char> encoded = kind_ == ArtKind::icon
                                                  ? make_icon_png(raw.data(), raw.size())
-                                                 : make_background_dds(raw.data(), raw.size());
+                                                 : kind_ == ArtKind::logo
+                                                       ? make_logo_png(raw.data(), raw.size())
+                                                       : make_background_dds(raw.data(), raw.size());
         if (encoded.empty())
         {
             toasts_.push(hui::ui::StatusKind::danger, "That image could not be processed",

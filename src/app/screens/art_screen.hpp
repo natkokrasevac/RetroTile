@@ -19,6 +19,7 @@ enum class ArtKind
     icon,       // -> 512x512 PNG
     background, // -> 3840x2160 BC7 DDS
     music,      // -> snd0.at9 (ATRAC9)
+    logo,       // -> transparent PNG logo (app.db logoImageInfo)
 };
 
 // on_ready receives the already-encoded bytes (PNG for icon, DDS for

@@ -144,6 +144,18 @@ Result assets(const std::string &key, Kind kind, long game_id, std::vector<Asset
         collect_assets(data, out);
         return {true, {}};
     }
+    if (kind == Kind::logo)
+    {
+        json::Value data;
+        const Result result =
+            request_json(std::string(kBase) + "/logos/game/" + id +
+                             "?mimes=image/png&types=static&nsfw=false&humor=false",
+                         key, data);
+        if (!result.ok)
+            return result;
+        collect_assets(data, out);
+        return {true, {}};
+    }
 
     // Icon: prefer square grids, then fall back to large square icons.
     json::Value grids;
@@ -167,12 +179,16 @@ Result assets(const std::string &key, Kind kind, long game_id, std::vector<Asset
 
 Result download(const std::string &url, std::vector<unsigned char> &out)
 {
-    const net::Response response = net::get(url, {}, 30000);
+    constexpr std::size_t kMaxImageBytes = 32u * 1024u * 1024u;
+    net::Response response =
+        net::get_range(url, 0, kMaxImageBytes, 30000, 10000, nullptr, {}, false);
     if (response.status == 0)
         return {false, response.error.empty() ? "download failed" : response.error};
     if (response.status != 200)
         return {false, "HTTP " + std::to_string(response.status)};
-    out = response.body;
+    if (response.body.size() >= kMaxImageBytes)
+        return {false, "image too large"};
+    out = std::move(response.body);
     if (out.empty())
         return {false, "empty download"};
     return {true, {}};

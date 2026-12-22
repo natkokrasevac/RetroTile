@@ -17,6 +17,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -28,6 +29,7 @@
 #include <vector>
 
 #if defined(__PROSPERO__) || defined(__ORBIS__)
+#include <sqlite3.h>
 extern "C"
 {
     int sceKernelLoadStartModule(const char *path, std::size_t args, const void *argp,
@@ -43,7 +45,7 @@ namespace
 {
 
 // What the app records as the forwarder's maker.
-constexpr const char *kCreator = "Forwarder Manager";
+constexpr const char *kCreator = "RetroTile";
 
 bool is_dir(const std::string &path)
 {
@@ -419,7 +421,7 @@ bool populate_direct_tile(const std::string &target_dir, const std::string &tile
                           const std::string &direct_template_root, const Forwarder &forwarder,
                           std::string &error)
 {
-    const std::string daemon_src = direct_template_root + "/direct-daemon.elf";
+    const std::string daemon_src = direct_template_root + "/tile-daemon.elf";
     const bool use_nullfs = !direct_template_root.empty() && is_file(daemon_src);
 
     if (use_nullfs)
@@ -431,19 +433,20 @@ bool populate_direct_tile(const std::string &target_dir, const std::string &tile
         (void)::unlink((tile_dir + "/emulator.bin").c_str());
         (void)::unlink((tile_dir + "/PS5SXHelper.elf").c_str());
         (void)::unlink((tile_dir + "/PS5SX2Installer.elf").c_str());
-        if (!copy_file_mode(daemon_src, tile_dir + "/direct-daemon.elf", 0777))
+        (void)::unlink((tile_dir + "/direct-daemon.elf").c_str());
+        if (!copy_file_mode(daemon_src, tile_dir + "/tile-daemon.elf", 0777))
         {
-            error = std::string("cannot copy direct-daemon.elf: ") + std::strerror(errno);
+            error = std::string("cannot copy tile-daemon.elf: ") + std::strerror(errno);
             return false;
         }
-        // Stage the shared daemons once in /data/forwarder-manager/ so
-        // direct-daemon.elf and Forwarder Manager can always locate them even
+        // Stage the shared daemons once in /data/retrotile/ so
+        // tile-daemon.elf and RetroTile can always locate them even
         // after Lapy elevation removes the sandboxed /app0 view.
-        (void)::mkdir("/data/forwarder-manager", 0777);
-        (void)copy_file_mode(daemon_src, "/data/forwarder-manager/direct-daemon.elf", 0777);
+        (void)::mkdir("/data/retrotile", 0777);
+        (void)copy_file_mode(daemon_src, "/data/retrotile/tile-daemon.elf", 0777);
         const std::string lapy_src = direct_template_root + "/lapy-service.elf";
         if (is_file(lapy_src))
-            (void)copy_file_mode(lapy_src, "/data/forwarder-manager/lapy-service.elf", 0777);
+            (void)copy_file_mode(lapy_src, "/data/retrotile/lapy-service.elf", 0777);
         if (::mkdir((tile_dir + "/emu").c_str(), 0777) != 0 && errno != EEXIST)
         {
             error = std::string("cannot create emu mountpoint: ") + std::strerror(errno);
@@ -609,6 +612,7 @@ bool load_forwarder(const std::string &dir, Forwarder &out)
     out.has_icon = info.has_icon != 0;
     out.has_backgrounds = info.has_backgrounds != 0;
     out.has_music = info.has_music != 0;
+    out.has_logo = is_file(dir + "/logo.png");
     std::string badge_text;
     if (read_all_text(dir + "/badge.txt", badge_text))
     {
@@ -616,6 +620,13 @@ bool load_forwarder(const std::string &dir, Forwarder &out)
                (badge_text.back() == '\n' || badge_text.back() == '\r' || badge_text.back() == ' '))
             badge_text.pop_back();
         out.badge = std::move(badge_text);
+    }
+    std::string desc_text;
+    if (read_all_text(dir + "/description.txt", desc_text))
+    {
+        while (!desc_text.empty() && (desc_text.back() == '\n' || desc_text.back() == '\r'))
+            desc_text.pop_back();
+        out.description = std::move(desc_text);
     }
     return true;
 }
@@ -666,8 +677,8 @@ int upgrade_forwarders(const std::string &root, const std::string &template_root
                 continue;
             const std::string tile = root + "/" + name;
             if (is_file(tile + "/forwarder.json") &&
-                (is_file(tile + "/direct-daemon.elf") || is_file(tile + "/emulator.bin") ||
-                 is_dir(tile + "/emu")))
+                (is_file(tile + "/tile-daemon.elf") || is_file(tile + "/direct-daemon.elf") ||
+                 is_file(tile + "/emulator.bin") || is_dir(tile + "/emu")))
                 direct_tiles.push_back(tile);
         }
         ::closedir(dir);
@@ -678,19 +689,24 @@ int upgrade_forwarders(const std::string &root, const std::string &template_root
     if (!direct_tiles.empty() && !direct_template_root.empty())
     {
         const std::string direct_eboot = direct_template_root + "/eboot.bin";
-        const std::string direct_daemon = direct_template_root + "/direct-daemon.elf";
+        const std::string direct_daemon = direct_template_root + "/tile-daemon.elf";
         const std::string lapy_service = direct_template_root + "/lapy-service.elf";
-        (void)::mkdir("/data/forwarder-manager", 0777);
+        (void)::mkdir("/data/retrotile", 0777);
         if (is_file(direct_daemon))
-            (void)copy_file_mode(direct_daemon, "/data/forwarder-manager/direct-daemon.elf", 0777);
+            (void)copy_file_mode(direct_daemon, "/data/retrotile/tile-daemon.elf", 0777);
         if (is_file(lapy_service))
-            (void)copy_file_mode(lapy_service, "/data/forwarder-manager/lapy-service.elf", 0777);
+            (void)copy_file_mode(lapy_service, "/data/retrotile/lapy-service.elf", 0777);
         for (const std::string &tile : direct_tiles)
         {
             if (is_file(direct_eboot))
                 (void)copy_file_mode(direct_eboot, tile + "/eboot.bin", 0777);
-            if (is_file(direct_daemon) && is_file(tile + "/direct-daemon.elf"))
-                (void)copy_file_mode(direct_daemon, tile + "/direct-daemon.elf", 0777);
+            if (is_file(direct_daemon) &&
+                (is_file(tile + "/tile-daemon.elf") || is_file(tile + "/direct-daemon.elf") ||
+                 is_dir(tile + "/emu")))
+            {
+                (void)copy_file_mode(direct_daemon, tile + "/tile-daemon.elf", 0777);
+                (void)::unlink((tile + "/direct-daemon.elf").c_str());
+            }
         }
     }
     return upgraded;
@@ -747,7 +763,306 @@ WriteResult write_forwarder(const std::string &root, const std::string &template
     else
         (void)::unlink(badge_file.c_str());
     update_tile_badge(root, forwarder.title_id, forwarder.target, forwarder.badge, template_root);
+    const std::string sce_sys = root + "/" + forwarder.title_id + "/sce_sys";
+    if (assets.remove_backgrounds && assets.pic0_dds.empty())
+    {
+        (void)::unlink((sce_sys + "/pic0.dds").c_str());
+        (void)::unlink((sce_sys + "/pic1.dds").c_str());
+    }
+    if (assets.remove_music && assets.music_at9.empty())
+    {
+        (void)::unlink((sce_sys + "/snd0.at9").c_str());
+    }
+    // Keep /user/appmeta/<TITLE_ID>/ presentation assets in sync when editing an already-mounted
+    // forwarder so PS5 Home ShellUI picks up updated icon, background, title, and music.
+    const std::string appmeta_dir = "/user/appmeta/" + forwarder.title_id;
+    if (is_dir(appmeta_dir))
+    {
+        for (const char *name : {"icon0.png", "pic0.dds", "pic1.dds", "param.json"})
+        {
+            const std::string src = sce_sys + "/" + name;
+            const std::string dst = appmeta_dir + "/" + name;
+            if (is_file(src))
+                (void)copy_file_mode(src, dst, 0666);
+            else if (std::strcmp(name, "pic0.dds") == 0 || std::strcmp(name, "pic1.dds") == 0)
+                (void)::unlink(dst.c_str());
+        }
+        const std::string tile_snd = sce_sys + "/snd0.at9";
+        const std::string meta_snd = appmeta_dir + "/snd0.at9";
+        if (is_file(tile_snd))
+            (void)copy_file_mode(tile_snd, meta_snd, 0666);
+        else
+            (void)::unlink(meta_snd.c_str());
+    }
+    const std::string tile_logo = root + "/" + forwarder.title_id + "/logo.png";
+    if (!assets.logo_png.empty())
+    {
+        if (std::FILE *lf = std::fopen(tile_logo.c_str(), "wb"))
+        {
+            (void)std::fwrite(assets.logo_png.data(), 1, assets.logo_png.size(), lf);
+            std::fclose(lf);
+            (void)::chmod(tile_logo.c_str(), 0666);
+        }
+    }
+    else if (assets.remove_logo)
+    {
+        (void)::unlink(tile_logo.c_str());
+        (void)::unlink(("/user/appmeta/" + forwarder.title_id + "/logo.png").c_str());
+    }
+    const std::string desc_file = root + "/" + forwarder.title_id + "/description.txt";
+    if (!forwarder.description.empty())
+        (void)write_all_text(desc_file, forwarder.description + "\n");
+    else
+        (void)::unlink(desc_file.c_str());
+    sync_tile_logo(root, forwarder.title_id);
     return {true, {}};
+}
+
+namespace
+{
+
+void apply_appdb_meta(const std::string &title_id, const std::string &logo_path,
+                      const std::string &description)
+{
+#if defined(__PROSPERO__) || defined(__ORBIS__)
+    static constexpr const char *kAppDb = "/system_data/priv/mms/app.db";
+    static constexpr const char *kBackupDb = "/data/retrotile/app.db.backup";
+    if (!is_file(kAppDb))
+        return;
+    if (!is_file(kBackupDb))
+    {
+        (void)::mkdir("/data/retrotile", 0777);
+        (void)copy_file_mode(kAppDb, kBackupDb, 0666);
+    }
+    sqlite3 *db = nullptr;
+    if (sqlite3_open_v2(kAppDb, &db, SQLITE_OPEN_READWRITE, "unix-none") != SQLITE_OK ||
+        db == nullptr)
+    {
+        if (db != nullptr)
+            sqlite3_close(db);
+        return;
+    }
+    sqlite3_busy_timeout(db, 3000);
+    (void)sqlite3_exec(db, "PRAGMA journal_mode=MEMORY; PRAGMA temp_store=MEMORY;", nullptr,
+                       nullptr, nullptr);
+    const char *sql =
+        "UPDATE tbl_conceptmetadata SET logoImageInfo = ?1, description = ?2 "
+        "WHERE conceptId IN (SELECT conceptId FROM tbl_contentinfo WHERE titleId = ?3) "
+        "OR metaDataPath LIKE ?4;";
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK && stmt != nullptr)
+    {
+        std::string val;
+        if (!logo_path.empty())
+        {
+            val = logo_path + "?ts=" + std::to_string(static_cast<long long>(std::time(nullptr)));
+            sqlite3_bind_text(stmt, 1, val.c_str(), -1, SQLITE_TRANSIENT);
+        }
+        else
+        {
+            sqlite3_bind_null(stmt, 1);
+        }
+        if (!description.empty())
+            sqlite3_bind_text(stmt, 2, description.c_str(), -1, SQLITE_TRANSIENT);
+        else
+            sqlite3_bind_null(stmt, 2);
+        sqlite3_bind_text(stmt, 3, title_id.c_str(), -1, SQLITE_TRANSIENT);
+        const std::string like_pat = "%/" + title_id + "%";
+        sqlite3_bind_text(stmt, 4, like_pat.c_str(), -1, SQLITE_TRANSIENT);
+        (void)sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+
+    // Sce.Vsh.Accessor.Db reads ConceptBrowseItem.Description from per-user
+    // tbl_concepticoninfo_<userId>.descriptions (cicon.descriptions).
+    std::vector<std::string> cicon_tables;
+    sqlite3_stmt *tstmt = nullptr;
+    if (sqlite3_prepare_v2(
+            db,
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'tbl_concepticoninfo_%';",
+            -1, &tstmt, nullptr) == SQLITE_OK &&
+        tstmt != nullptr)
+    {
+        while (sqlite3_step(tstmt) == SQLITE_ROW)
+        {
+            const unsigned char *name = sqlite3_column_text(tstmt, 0);
+            if (!name)
+                continue;
+            std::string tbl(reinterpret_cast<const char *>(name));
+            bool safe = !tbl.empty();
+            for (char c : tbl)
+            {
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '_'))
+                {
+                    safe = false;
+                    break;
+                }
+            }
+            if (safe)
+                cicon_tables.push_back(std::move(tbl));
+        }
+        sqlite3_finalize(tstmt);
+    }
+    for (const auto &tbl : cicon_tables)
+    {
+        const std::string usql =
+            "UPDATE " + tbl +
+            " SET descriptions = ?1, ucmDescriptions = ?1 "
+            "WHERE primaryTitleId = ?2 "
+            "OR localConceptId IN (SELECT localConceptId FROM tbl_contentinfo WHERE titleId = ?2);";
+        sqlite3_stmt *ustmt = nullptr;
+        if (sqlite3_prepare_v2(db, usql.c_str(), -1, &ustmt, nullptr) == SQLITE_OK &&
+            ustmt != nullptr)
+        {
+            if (!description.empty())
+                sqlite3_bind_text(ustmt, 1, description.c_str(), -1, SQLITE_TRANSIENT);
+            else
+                sqlite3_bind_null(ustmt, 1);
+            sqlite3_bind_text(ustmt, 2, title_id.c_str(), -1, SQLITE_TRANSIENT);
+            (void)sqlite3_step(ustmt);
+            sqlite3_finalize(ustmt);
+        }
+    }
+    sqlite3_close(db);
+#else
+    (void)title_id;
+    (void)logo_path;
+    (void)description;
+#endif
+}
+
+} // namespace
+
+void sync_tile_logo(const std::string &root, const std::string &title_id)
+{
+    if (title_id.empty())
+        return;
+    const std::string tile_dir = root + "/" + title_id;
+    const std::string tile_logo = tile_dir + "/logo.png";
+    const std::string appmeta_dir = "/user/appmeta/" + title_id;
+    const std::string meta_logo = appmeta_dir + "/logo.png";
+    std::string desc;
+    if (read_all_text(tile_dir + "/description.txt", desc))
+    {
+        while (!desc.empty() && (desc.back() == '\n' || desc.back() == '\r'))
+            desc.pop_back();
+    }
+    if (is_file(tile_logo))
+    {
+        (void)::mkdir(appmeta_dir.c_str(), 0777);
+        (void)copy_file_mode(tile_logo, meta_logo, 0644);
+        apply_appdb_meta(title_id, meta_logo, desc);
+    }
+    else
+    {
+        if (is_file(meta_logo))
+            (void)::unlink(meta_logo.c_str());
+        apply_appdb_meta(title_id, {}, desc);
+    }
+}
+
+void sync_all_tile_logos(const std::string &root)
+{
+    DIR *dir = ::opendir(root.c_str());
+    if (dir == nullptr)
+        return;
+    struct dirent *entry = nullptr;
+    while ((entry = ::readdir(dir)) != nullptr)
+    {
+        const std::string name = entry->d_name;
+        if (name.size() != 9 || name[0] == '.')
+            continue;
+        const std::string tdir = root + "/" + name;
+        if (is_file(tdir + "/logo.png") || is_file(tdir + "/description.txt"))
+            sync_tile_logo(root, name);
+    }
+    ::closedir(dir);
+}
+
+void request_shellui_reload()
+{
+#if defined(__PROSPERO__) || defined(__ORBIS__)
+    auto send_reload = [](bool &connected) -> bool {
+        connected = false;
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0)
+            return false;
+        timeval tv{};
+        tv.tv_sec = 2;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(10201);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::connect(fd, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0)
+        {
+            ::close(fd);
+            return false;
+        }
+        connected = true;
+        const char cmd[] = "RELOAD_SHELLUI\n";
+        const ssize_t sent = ::send(fd, cmd, sizeof(cmd) - 1, 0);
+        char reply[32] = {};
+        const ssize_t got = sent > 0 ? ::recv(fd, reply, sizeof(reply) - 1, 0) : -1;
+        ::close(fd);
+        return got > 0 && std::strncmp(reply, "OK", 2) == 0;
+    };
+
+    bool connected = false;
+    if (send_reload(connected) || connected)
+        return;
+
+    std::vector<unsigned char> elf;
+    for (const char *candidate : {"/app0/assets/tile-template/tile-daemon.elf",
+                                  "/data/homebrew/PPSA99940/assets/tile-template/tile-daemon.elf",
+                                  "/data/retrotile/tile-daemon.elf"})
+    {
+        std::FILE *f = std::fopen(candidate, "rb");
+        if (!f)
+            continue;
+        unsigned char buf[16384];
+        std::size_t n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+            elf.insert(elf.end(), buf, buf + n);
+        std::fclose(f);
+        if (!elf.empty())
+            break;
+    }
+    if (!elf.empty())
+    {
+        const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (s >= 0)
+        {
+            timeval tv{};
+            tv.tv_sec = 2;
+            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(9021);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (::connect(s, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0)
+            {
+                std::size_t off = 0;
+                while (off < elf.size())
+                {
+                    const ssize_t w = ::send(s, elf.data() + off, elf.size() - off, 0);
+                    if (w <= 0)
+                        break;
+                    off += static_cast<std::size_t>(w);
+                }
+            }
+            ::close(s);
+            for (int i = 0; i < 10; ++i)
+            {
+                ::usleep(150 * 1000);
+                if (send_reload(connected))
+                    break;
+            }
+        }
+    }
+#endif
 }
 
 void uninstall_ps5_title(const std::string &title_id)
@@ -789,10 +1104,10 @@ void uninstall_ps5_title(const std::string &title_id)
     if (connected)
         return;
     std::vector<unsigned char> elf;
-    for (const char *candidate : {"/data/forwarder-manager/direct-daemon.elf",
-                                  "/app0/assets/direct-forwarder-template/direct-daemon.elf",
-                                  "/mnt/usb0/PPSA99930/assets/direct-forwarder-template/direct-daemon.elf",
-                                  "/data/homebrew/PPSA99930/assets/direct-forwarder-template/direct-daemon.elf"})
+    for (const char *candidate : {"/data/retrotile/tile-daemon.elf",
+                                  "/app0/assets/tile-template/tile-daemon.elf",
+                                  "/mnt/usb0/PPSA99940/assets/tile-template/tile-daemon.elf",
+                                  "/data/homebrew/PPSA99940/assets/tile-template/tile-daemon.elf"})
     {
         std::FILE *f = std::fopen(candidate, "rb");
         if (!f)

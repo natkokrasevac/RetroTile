@@ -19,6 +19,10 @@ struct Assets
     std::vector<unsigned char> pic0_dds;  // 3840x2160 BC7 DDS (selected bg)
     std::vector<unsigned char> pic1_dds;  // 3840x2160 BC7 DDS (launch bg)
     std::vector<unsigned char> music_at9; // snd0.at9
+    std::vector<unsigned char> logo_png;  // transparent Home Screen logo PNG
+    bool remove_backgrounds = false;      // explicitly clear pic0.dds + pic1.dds
+    bool remove_music = false;            // explicitly clear snd0.at9
+    bool remove_logo = false;             // explicitly clear an existing logo.png
 };
 
 struct WriteResult
@@ -51,6 +55,19 @@ WriteResult write_forwarder(const std::string &root, const std::string &template
 
 // Removes a forwarder folder and everything in it.
 bool remove_forwarder(const std::string &root, const std::string &title_id);
+
+// Unregisters a PS5 title via sceAppInstUtilAppUnInstall (leaves /data/homebrew/<id> intact so
+// ShadowMountPlus immediately reinstalls it with updated art/music).
+void uninstall_ps5_title(const std::string &title_id);
+
+// Schedules a clean SceShellUI reload once RetroTile exits (via tile-daemon)
+// so edited icons, backgrounds, logos, and snd0.at9 music refresh on the PS5 Home Screen.
+void request_shellui_reload();
+
+// Syncs <root>/<title_id>/logo.png to /user/appmeta/<title_id>/logo.png and updates
+// tbl_conceptmetadata.logoImageInfo in /system_data/priv/mms/app.db (PS5 only).
+void sync_tile_logo(const std::string &root, const std::string &title_id);
+void sync_all_tile_logos(const std::string &root);
 
 // Gives every forwarder under root the forwarder program in template_root
 // (eboot.bin), so tiles made with an older one, or with the website's, can

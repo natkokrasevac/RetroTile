@@ -310,9 +310,10 @@ bool decode_image(const unsigned char *data, std::size_t size, int &w, int &h,
     return true;
 }
 
-std::vector<unsigned char> make_icon_png_rgba(const unsigned char *rgba, int w, int h)
+std::vector<unsigned char> make_icon_png_rgba_sized(const unsigned char *rgba, int w, int h,
+                                                    int out_side)
 {
-    if (rgba == nullptr || w <= 0 || h <= 0)
+    if (rgba == nullptr || w <= 0 || h <= 0 || out_side <= 0)
         return {};
 
     // Center-crop to a square of side = min(w, h).
@@ -327,20 +328,57 @@ std::vector<unsigned char> make_icon_png_rgba(const unsigned char *rgba, int w, 
                     static_cast<std::size_t>(side) * 4);
     }
 
-    // Resize to kIconSize x kIconSize (sRGB-aware, high quality).
-    std::vector<unsigned char> icon(static_cast<std::size_t>(kIconSize) * kIconSize * 4);
-    if (stbir_resize_uint8_srgb(square.data(), side, side, 0, icon.data(), kIconSize, kIconSize, 0,
+    // Resize to out_side x out_side (sRGB-aware, high quality).
+    std::vector<unsigned char> icon(static_cast<std::size_t>(out_side) * out_side * 4);
+    if (stbir_resize_uint8_srgb(square.data(), side, side, 0, icon.data(), out_side, out_side, 0,
                                 STBIR_RGBA) == nullptr)
     {
         return {};
     }
 
     std::vector<unsigned char> out;
-    if (stbi_write_png_to_func(png_write_cb, &out, kIconSize, kIconSize, 4, icon.data(),
-                               kIconSize * 4) == 0)
+    if (stbi_write_png_to_func(png_write_cb, &out, out_side, out_side, 4, icon.data(),
+                               out_side * 4) == 0)
     {
         return {};
     }
+    return out;
+}
+
+std::vector<unsigned char> make_icon_png_rgba(const unsigned char *rgba, int w, int h)
+{
+    return make_icon_png_rgba_sized(rgba, w, h, kIconSize);
+}
+
+std::vector<unsigned char> make_logo_png(const unsigned char *data, std::size_t size, int max_w,
+                                         int max_h)
+{
+    int w = 0, h = 0;
+    std::vector<unsigned char> rgba;
+    if (!decode_image(data, size, w, h, rgba) || w <= 0 || h <= 0)
+        return {};
+    int out_w = w;
+    int out_h = h;
+    if (max_w > 0 && max_h > 0 && (w > max_w || h > max_h))
+    {
+        const double scale =
+            std::min(static_cast<double>(max_w) / w, static_cast<double>(max_h) / h);
+        out_w = std::max(1, static_cast<int>(std::lround(w * scale)));
+        out_h = std::max(1, static_cast<int>(std::lround(h * scale)));
+    }
+    const unsigned char *src = rgba.data();
+    std::vector<unsigned char> resized;
+    if (out_w != w || out_h != h)
+    {
+        resized.resize(static_cast<std::size_t>(out_w) * static_cast<std::size_t>(out_h) * 4u);
+        if (stbir_resize_uint8_srgb(rgba.data(), w, h, 0, resized.data(), out_w, out_h, 0,
+                                    STBIR_RGBA) == nullptr)
+            return {};
+        src = resized.data();
+    }
+    std::vector<unsigned char> out;
+    if (stbi_write_png_to_func(png_write_cb, &out, out_w, out_h, 4, src, out_w * 4) == 0)
+        return {};
     return out;
 }
 
@@ -473,6 +511,16 @@ std::vector<unsigned char> make_background_dds_sized(const unsigned char *data, 
     return make_background_dds_rgba_sized(rgba.data(), w, h, out_w, out_h);
 }
 
+std::vector<unsigned char> encode_png_rgba(const unsigned char *rgba, int w, int h)
+{
+    if (rgba == nullptr || w <= 0 || h <= 0)
+        return {};
+    std::vector<unsigned char> out;
+    if (stbi_write_png_to_func(png_write_cb, &out, w, h, 4, rgba, w * 4) == 0)
+        return {};
+    return out;
+}
+
 bool write_png_file(const char *path, const unsigned char *rgba, int w, int h)
 {
     return stbi_write_png(path, w, h, 4, rgba, w * 4) != 0;
@@ -588,6 +636,10 @@ BadgeStyle badge_for_target(const std::string &target)
         return {"PS2", "ps2.png", 0, 55, 145, false};
     if (target == "PPSA99008" || target == "PPSA99016")
         return {"SWITCH", "switch.png", 220, 16, 26, false};
+    if (target == "PPSA99360")
+        return {"NINTENDO", "nintendo.png", 220, 16, 26, false};
+    if (target == "PPSA99021")
+        return {"SWITCH 2", "switch-2.png", 220, 16, 26, false};
     if (target == "PPSA50011" || target == "PPSA83600" || target == "PPSA50360" ||
         target == "PPSA93442")
         return {"X360", "x360.png", 16, 124, 16, false};
