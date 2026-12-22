@@ -8,6 +8,19 @@ Dashboard.
 Built on top of [ps5-forwarder-manager](https://github.com/heydemoura/ps5-forwarder-manager)
 and the [PS5 Forwarder Format](https://github.com/heydemoura/ps5-forwarder-format).
 
+![PS5 Home Screen tile with logo, tagline, badge, and native Trophy Card](docs/screenshots/ps5_home.png)
+
+<details>
+<summary>More screenshots (6)</summary>
+
+| | |
+| --- | --- |
+| ![RetroTile Home](docs/screenshots/retrotile_home.png) | ![Pick a system and game](docs/screenshots/pick_a_game.png) |
+| ![Create or edit a tile](docs/screenshots/create_tile.png) | ![SteamGridDB artwork search](docs/screenshots/search_background.png) |
+| ![RetroTile Web Dashboard (port 9096)](docs/screenshots/web_ui.png) | ![Native PS5 Trophy List via ps5-retro-trophies](docs/screenshots/trophies.png) |
+
+</details>
+
 ## What it does
 
 - **Direct-Launch PS5 Home Screen Tiles**: Creates and edits tiles in
