@@ -33,6 +33,7 @@ enum class GameLibrary : std::uint8_t
     x360,      // PS5X360
     psx,       // SwanStationPS5
     eden,      // ProsperoEden
+    ecam,      // PS5-ECAM / PlayTendoh (Switch / Wii U / 3DS / DS)
     ps2,       // PS5SX2
     psswan,    // PSSwanStation (Press5elect)
     porpoise,     // Porpoise (GameCube / Wii)
@@ -49,6 +50,7 @@ enum class GameLibrary : std::uint8_t
     fbneo,        // FBNeo PS5 (Arcade)
     beetlepce,    // Beetle PCE PS5 (PC Engine / TG-16 / CD)
     stella,       // Stella PS5 (Atari 2600 / 5200 / 7800 / Lynx)
+    mariachii,    // Mariachii (Switch 2 / NX2)
 };
 
 // A known target app, for the picker.
@@ -104,11 +106,14 @@ struct Forwarder
     // Optional platform badge override: "" = auto from target, "none" = no badge,
     // or a bundled badge filename such as "wii.png" / "dreamcast.png".
     std::string badge;
+    // Optional short PS5 Home Screen tagline/description (synced to app.db).
+    std::string description;
 
     // Present on disk; the app keeps the paths so an edit can leave art alone.
     bool has_icon = false;
     bool has_backgrounds = false;
     bool has_music = false;
+    bool has_logo = false;
 
     // Build the launch argument list the way the site does: --rom first (when
     // set), then the extra arguments, then --exit-after-game (when set). A

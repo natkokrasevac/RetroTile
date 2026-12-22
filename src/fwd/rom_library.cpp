@@ -337,6 +337,7 @@ bool is_generic_rom_library(GameLibrary library)
     case GameLibrary::fbneo:
     case GameLibrary::beetlepce:
     case GameLibrary::stella:
+    case GameLibrary::mariachii:
         return true;
     default:
         return false;
@@ -370,6 +371,8 @@ std::vector<std::string> rom_library_extensions(GameLibrary library)
         return {".pce", ".sgx", ".chd", ".cue", ".ccd", ".m3u", ".zip", ".7z"};
     case GameLibrary::stella:
         return {".a26", ".a52", ".a78", ".lnx", ".lyx", ".o", ".bin", ".rom", ".zip", ".7z"};
+    case GameLibrary::mariachii:
+        return {".nup", ".nro"};
     default:
         return {};
     }
@@ -475,6 +478,11 @@ std::vector<LibraryGame> read_rom_library(GameLibrary library)
         cover_roots = {"/data/stella/covers/Atari2600", "/data/stella/covers/Atari5200",
                        "/data/stella/covers/Atari7800", "/data/stella/covers/AtariLynx",
                        "/data/stella/covers"};
+        break;
+    case GameLibrary::mariachii:
+        roots.push_back("/data/mariachii/roms");
+        append_usb_rel_dirs({"mariachii/roms"}, roots);
+        cover_roots.push_back("/data/mariachii/covers");
         break;
     default:
         return {};

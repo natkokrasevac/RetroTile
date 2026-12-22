@@ -57,6 +57,10 @@ std::vector<Target> known_targets()
          GameLibrary::eden}, // Nintendo Switch (Eden)
         {"PPSA99016", "ProsperoEden ( Mirror )", true, true, false, Feature::none, false,
          GameLibrary::eden},                    // Nintendo Switch (Eden, mirror title ID)
+        {"PPSA99360", "PS5-ECAM", true, true, false, Feature::none, false,
+         GameLibrary::ecam}, // Switch / Wii U / 3DS / DS (PS5-ECAM / PlayTendoh)
+        {"PPSA99021", "Mariachii", true, false, false, Feature::none, true,
+         GameLibrary::mariachii}, // Nintendo Switch 2 (Mariachii)
         {"PPSA99764", "Porpoise", true, true, false, Feature::none, false,
          GameLibrary::porpoise}, // GameCube / Wii (Porpoise / Dolphin)
         {"PPSA99203", "PS5SX2", true, false, false, Feature::none, false,
@@ -164,6 +168,10 @@ const char *default_badge_for_target(const std::string &target)
         return "ps2.png";
     if (target == "PPSA99008" || target == "PPSA99016")
         return "switch.png";
+    if (target == "PPSA99360")
+        return "nintendo.png";
+    if (target == "PPSA99021")
+        return "switch-2.png";
     if (target == "PPSA50011" || target == "PPSA83600" || target == "PPSA50360" ||
         target == "PPSA93442")
         return "x360.png";

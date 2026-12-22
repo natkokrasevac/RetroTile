@@ -6,6 +6,7 @@
 
 #include "fwd/forwarder.hpp"
 #include "fwd/crux2_library.hpp"
+#include "fwd/ecam_library.hpp"
 #include "fwd/eden_library.hpp"
 #include "fwd/porpoise_library.hpp"
 #include "fwd/ps2_library.hpp"
@@ -23,6 +24,8 @@ std::string library_game_name(const std::string &target, const std::string &path
     {
     case GameLibrary::eden:
         return eden_game_title(path);
+    case GameLibrary::ecam:
+        return ecam_game_title(path);
     case GameLibrary::x360:
         return x360_game_name(path);
     case GameLibrary::psx:
@@ -49,6 +52,7 @@ std::string library_game_name(const std::string &target, const std::string &path
     case GameLibrary::fbneo:
     case GameLibrary::beetlepce:
     case GameLibrary::stella:
+    case GameLibrary::mariachii:
         return rom_library_title(path);
     case GameLibrary::none:
         break;
