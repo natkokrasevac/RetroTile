@@ -469,7 +469,103 @@ static void sync_target_root_files(const char *target_dir, const char *tile_dir)
     closedir(dir);
 }
 
-static void ensure_lapy_service_once_per_boot(void);
+static void ensure_elf_once_per_boot(const char *elf_path, const char *stamp_path,
+                                     unsigned int wait_us);
+
+static void ensure_lapy_service_once_per_boot(void)
+{
+    ensure_elf_once_per_boot(LAPY_SERVICE_PATH, LAPY_BOOT_STAMP, 250000);
+}
+
+static void extract_launch_error(const char *tile_dir, char *out, size_t out_size)
+{
+    static const char *const kLogs[] = {"retroarch-game.log", "retroarch.log", "trace.txt"};
+    char best[256] = "";
+    int best_prio = 0; // 1=trace/generic, 2=[ERROR], 3=[libretro ERROR]
+
+    for (size_t li = 0; li < sizeof(kLogs) / sizeof(kLogs[0]); ++li)
+    {
+        char path[PATH_MAX_LEN + 64];
+        snprintf(path, sizeof(path), "%s/%s", tile_dir, kLogs[li]);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0)
+            continue;
+        off_t sz = lseek(fd, 0, SEEK_END);
+        if (sz > 16384)
+            (void)lseek(fd, sz - 16384, SEEK_SET);
+        else
+            (void)lseek(fd, 0, SEEK_SET);
+
+        char buf[16385];
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        buf[n] = '\0';
+
+        char *p = buf;
+        while (*p)
+        {
+            char *nl = strchr(p, '\n');
+            if (nl)
+                *nl = '\0';
+            size_t len = strlen(p);
+            while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t'))
+                p[--len] = '\0';
+
+            const char *msg = NULL;
+            int prio = 0;
+            const char *tag = NULL;
+            if ((tag = strstr(p, "[libretro ERROR]")) != NULL)
+            {
+                msg = tag + 16;
+                prio = 3;
+            }
+            else if ((tag = strstr(p, "[ERROR]")) != NULL)
+            {
+                msg = tag + 7;
+                // Prefer specific [ERROR] lines over generic "Failed to load content."
+                prio = (strstr(msg, "Failed to load content") != NULL) ? 1 : 2;
+            }
+            else if (li == 2 && strstr(p, "forwarder:") != NULL && strstr(p, "quit (status ") != NULL)
+            {
+                msg = p;
+                prio = 1;
+            }
+
+            if (msg != NULL && prio >= best_prio)
+            {
+                while (*msg == ' ' || *msg == '\t')
+                    ++msg;
+                if (*msg != '\0')
+                {
+                    snprintf(best, sizeof(best), "%s", msg);
+                    best_prio = prio;
+                }
+            }
+
+            if (!nl)
+                break;
+            p = nl + 1;
+        }
+        if (best_prio >= 3)
+            break;
+    }
+
+    if (best[0] != '\0')
+    {
+        for (size_t i = 0; best[i] != '\0'; ++i)
+        {
+            if ((unsigned char)best[i] < 0x20)
+                best[i] = ' ';
+        }
+        snprintf(out, out_size, "%s", best);
+    }
+    else
+    {
+        snprintf(out, out_size, "emulator exited immediately (crash loop prevented)");
+    }
+}
 
 static bool handle_mount(const char *title_id, const char *target_id, char *err, size_t err_size)
 {
@@ -482,6 +578,13 @@ static bool handle_mount(const char *title_id, const char *target_id, char *err,
     {
         snprintf(err, err_size, "target emulator %s not found", target_id);
         return false;
+    }
+    {
+        char target_lapy[PATH_MAX_LEN + 32];
+        char target_stamp[PATH_MAX_LEN];
+        snprintf(target_lapy, sizeof(target_lapy), "%s/lapy-root-daemon.elf", target_dir);
+        snprintf(target_stamp, sizeof(target_stamp), "%s/lapy-%s.boot", LOG_DIR, target_id);
+        ensure_elf_once_per_boot(target_lapy, target_stamp, 500000);
     }
     if (!find_title_dir(title_id, false, tile_dir, sizeof(tile_dir)))
     {
@@ -502,6 +605,17 @@ static bool handle_mount(const char *title_id, const char *target_id, char *err,
     {
         if (g_sessions[i].active && strcmp(g_sessions[i].title_id, title_id) == 0)
         {
+            time_t elapsed = time(NULL) - g_sessions[i].mounted_at;
+            if (elapsed <= 10)
+            {
+                log_line("MOUNT %s: rapid remount after %ld s -> aborting crash loop",
+                         title_id, (long)elapsed);
+                unmount_session_locked(&g_sessions[i], "crash loop guard");
+                pthread_mutex_unlock(&g_lock);
+                extract_launch_error(tile_dir, err, err_size);
+                log_line("MOUNT %s: launch error: %s", title_id, err);
+                return false;
+            }
             unmount_session_locked(&g_sessions[i], "remount");
             slot = &g_sessions[i];
             break;
@@ -902,9 +1016,10 @@ static void handle_client(int fd)
     (void)send(fd, "ERR unknown command\n", 20, 0);
 }
 
-static void ensure_lapy_service_once_per_boot(void)
+static void ensure_elf_once_per_boot(const char *elf_path, const char *stamp_path,
+                                     unsigned int wait_us)
 {
-    if (!is_file(LAPY_SERVICE_PATH))
+    if (!is_file(elf_path))
         return;
 
     struct timeval bt = {0, 0};
@@ -916,11 +1031,11 @@ static void ensure_lapy_service_once_per_boot(void)
     char boot_str[64];
     snprintf(boot_str, sizeof(boot_str), "%lld", (long long)bt.tv_sec);
     char prev_str[64] = "";
-    if (read_small_file(LAPY_BOOT_STAMP, prev_str, sizeof(prev_str)) &&
+    if (read_small_file(stamp_path, prev_str, sizeof(prev_str)) &&
         strcmp(prev_str, boot_str) == 0)
         return;
 
-    int efd = open(LAPY_SERVICE_PATH, O_RDONLY);
+    int efd = open(elf_path, O_RDONLY);
     if (efd < 0)
         return;
     struct stat st;
@@ -978,19 +1093,20 @@ static void ensure_lapy_service_once_per_boot(void)
 
     if (sent)
     {
-        int sfd = open(LAPY_BOOT_STAMP, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        int sfd = open(stamp_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (sfd >= 0)
         {
             (void)write(sfd, boot_str, strlen(boot_str));
             (void)write(sfd, "\n", 1);
             close(sfd);
         }
-        log_line("auto-injected %s (%zu bytes) for boot=%s", LAPY_SERVICE_PATH, got, boot_str);
-        usleep(250000);
+        log_line("auto-injected %s (%zu bytes) for boot=%s", elf_path, got, boot_str);
+        if (wait_us > 0)
+            usleep(wait_us);
     }
     else
     {
-        log_line("WARN failed to auto-inject %s via elfldr:%d", LAPY_SERVICE_PATH, ELFLDR_PORT);
+        log_line("WARN failed to auto-inject %s via elfldr:%d", elf_path, ELFLDR_PORT);
     }
 }
 

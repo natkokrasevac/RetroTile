@@ -255,7 +255,10 @@ int main(void)
         if (!daemon_command(cmd, reply, sizeof(reply), 5) || strcmp(reply, "OK") != 0)
         {
             char msg[300];
-            (void)snprintf(msg, sizeof(msg), "mount failed: %s", reply[0] ? reply : "no reply");
+            if (strncmp(reply, "ERR ", 4) == 0 && reply[4] != '\0')
+                (void)snprintf(msg, sizeof(msg), "%s", reply + 4);
+            else
+                (void)snprintf(msg, sizeof(msg), "mount failed: %s", reply[0] ? reply : "no reply");
             fail(msg);
         }
         if (strcmp(config.target, "PPSA99021") == 0)
